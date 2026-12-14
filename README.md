@@ -22,10 +22,17 @@ npm start            # http://localhost:3000
 npm test
 ```
 
-## Деплой на Render
+## Установка на свой сервер (Ubuntu 24.04)
 
-New → Blueprint → выбрать этот репозиторий. `render.yaml` соберёт Docker-образ на бесплатном тарифе.
-На бесплатном тарифе сервер засыпает без посетителей (первый заход ~1 мин), а трафик через прокси ограничен.
+В консоли сервера под root:
+
+```sh
+git clone https://github.com/popakaka6767322-code/watch-together && cd watch-together && ./install.sh
+```
+
+Скрипт ставит Docker, собирает приложение и включает HTTPS (Caddy, сертификат Let's Encrypt).
+Без домена сайт будет на `https://<ip-сервера>.sslip.io`; со своим доменом: `./install.sh example.com`.
+Обновить: `cd watch-together && git pull && ./install.sh` (заодно обновит yt-dlp).
 
 ## Ограничения (сознательно)
 
