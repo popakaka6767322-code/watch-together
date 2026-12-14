@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: watch-together
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: PROXY_SECRET
+        generateValue: true

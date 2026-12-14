@@ -1,0 +1,11 @@
+{
+  "name": "watch-together",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Watch a video from any site together, in sync, on phone and desktop",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}
