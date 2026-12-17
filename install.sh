@@ -4,7 +4,8 @@
 # Without a domain the site gets https://<server-ip>.sslip.io
 set -eu
 cd "$(dirname "$0")"
-command -v docker >/dev/null || { apt-get update && apt-get install -y docker.io; }
+# first boot: unattended-upgrades may hold the apt lock, so wait for it
+command -v docker >/dev/null || { apt-get -o DPkg::Lock::Timeout=900 update && apt-get -o DPkg::Lock::Timeout=900 install -y docker.io; }
 DOMAIN=${1:-$(curl -4fsS https://api.ipify.org).sslip.io}
 [ -f .env ] || echo "PROXY_SECRET=$(openssl rand -hex 32)" > .env   # kept across updates
 
