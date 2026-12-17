@@ -13,7 +13,14 @@ const { execFile } = require('child_process');
 const PORT = process.env.PORT || 3000;
 const SECRET = process.env.PROXY_SECRET || crypto.randomBytes(32).toString('hex');
 const ALLOW_PRIVATE = process.env.ALLOW_PRIVATE === '1'; // local testing only
-const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
+const ROOM_PASSWORD = process.env.ROOM_PASSWORD || ''; // empty: anyone may create rooms (local use)
+const read = (f) => fs.readFileSync(path.join(__dirname, 'public', f));
+const INDEX = read('index.html');
+const STATIC = {
+  '/manifest.webmanifest': ['application/manifest+json', read('manifest.webmanifest')],
+  '/icon-192.png': ['image/png', read('icon-192.png')],
+  '/icon-512.png': ['image/png', read('icon-512.png')],
+};
 // Single-file formats only, so no ffmpeg merge is needed: progressive mp4 first, then HLS.
 const FORMAT = 'best[ext=mp4][vcodec!=none][acodec!=none][protocol^=http]/best[vcodec!=none][acodec!=none][protocol*=m3u8]/best[vcodec!=none][acodec!=none]/best';
 
@@ -129,11 +136,17 @@ function resolve(url) {
   });
 }
 
-// --- rooms ---
-function room(id) {
-  let r = rooms.get(id);
-  if (!r) rooms.set(id, (r = { video: null, playing: false, time: 0, at: Date.now(), chat: [], clients: new Set(), v: 0 }));
-  return r;
+// --- rooms: created with the password, joined by anyone who has the link ---
+const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
+const reap = (id) => setTimeout(() => { const r = rooms.get(id); if (r && !r.clients.size) rooms.delete(id); }, 3600e3).unref();
+
+function create(body, res) {
+  if (ROOM_PASSWORD && !crypto.timingSafeEqual(hash(body.password || ''), hash(ROOM_PASSWORD))) return send(res, 403, 'Неверный пароль');
+  const id = crypto.randomBytes(6).toString('hex');
+  rooms.set(id, { video: null, playing: false, time: 0, at: Date.now(), chat: [], clients: new Set(), v: 0 });
+  reap(id);
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ room: id }));
 }
 const now = (r) => (r.playing ? r.time + (Date.now() - r.at) / 1000 : r.time);
 const state = (r) => ({ video: r.video, playing: r.playing, time: now(r), viewers: r.clients.size });
@@ -143,7 +156,8 @@ function broadcast(r, event, data) {
 }
 
 function events(req, res, id) {
-  const r = room(id);
+  const r = rooms.get(id);
+  if (!r) return send(res, 404, 'Комната не найдена');
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   r.clients.add(res);
   res.write(`event: chat\ndata: ${JSON.stringify(r.chat)}\n\n`);
@@ -153,11 +167,12 @@ function events(req, res, id) {
     clearInterval(ping);
     r.clients.delete(res);
     broadcast(r, 'state', state(r));
-    if (!r.clients.size) setTimeout(() => { if (!r.clients.size) rooms.delete(id); }, 3600e3).unref();
+    if (!r.clients.size) reap(id);
   });
 }
 
 async function api(action, body, res) {
+  if (action === 'create') return create(body, res);
   const r = rooms.get(body.room);
   if (!r) return send(res, 404, 'Комната не найдена');
   if (action === 'load') {
@@ -201,6 +216,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(INDEX);
+    }
+    if (req.method === 'GET' && STATIC[u.pathname]) {
+      res.writeHead(200, { 'Content-Type': STATIC[u.pathname][0], 'Cache-Control': 'max-age=86400' });
+      return res.end(STATIC[u.pathname][1]);
     }
     if (req.method === 'GET' && u.pathname === '/events' && ROOM_ID.test(u.searchParams.get('room'))) return events(req, res, u.searchParams.get('room'));
     if (req.method === 'GET' && u.pathname === '/p') return await proxy(req, res, u.searchParams);

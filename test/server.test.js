@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
+process.env.ROOM_PASSWORD = 'secret';
 const { server, rewritePlaylist, proxied, unsign, isPrivate } = require('../server');
 
 test('proxy links are signed and cannot be forged', () => {
@@ -20,17 +21,21 @@ test('HLS playlists point back at the proxy', () => {
   assert.deepStrictEqual(links, ['https://cdn.example/hls/key.bin', 'https://cdn.example/hls/seg1.ts', 'https://other.example/seg2.ts']);
 });
 
-test('room state and chat reach every viewer', async (t) => {
+test('rooms need the password to create, and state and chat reach every viewer', async (t) => {
   await new Promise((r) => server.listen(0, r));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
+  const create = (password) => fetch(`${base}/api/create`, { method: 'POST', body: JSON.stringify({ password }) });
+  assert.strictEqual((await create('wrong')).status, 403);
+  const { room } = await (await create('secret')).json();
+  assert.strictEqual((await fetch(`${base}/events?room=nosuchroom`)).status, 404);
   const ac = new AbortController();
-  const res = await fetch(`${base}/events?room=test1`, { signal: ac.signal });
+  const res = await fetch(`${base}/events?room=${room}`, { signal: ac.signal });
   const reader = res.body.getReader();
   let seen = '';
   const until = async (re) => { while (!re.test(seen)) seen += new TextDecoder().decode((await reader.read()).value); };
   await until(/event: state/);
-  const post = (a, b) => fetch(`${base}/api/${a}`, { method: 'POST', body: JSON.stringify({ room: 'test1', ...b }) });
+  const post = (a, b) => fetch(`${base}/api/${a}`, { method: 'POST', body: JSON.stringify({ room, ...b }) });
   assert.strictEqual((await post('state', { playing: true, time: 42 })).status, 204);
   await until(/"playing":true,"time":4\d/);
   assert.strictEqual((await post('chat', { name: 'A', text: 'привет' })).status, 204);
