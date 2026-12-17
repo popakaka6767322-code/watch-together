@@ -114,8 +114,13 @@ async function proxy(req, res, q) {
 function resolve(url) {
   return new Promise((ok, fail) => {
     execFile('yt-dlp', ['-J', '--no-playlist', '--no-warnings', '--js-runtimes', 'node', '-f', FORMAT, '--', url],
-      { timeout: 90000, maxBuffer: 50 * 1024 * 1024 }, (err, out) => {
-        if (err) return fail(new Error('Не нашёл видео на этой странице'));
+      { timeout: 90000, maxBuffer: 50 * 1024 * 1024 }, (err, out, stderr) => {
+        if (err) {
+          // yt-dlp's last ERROR line says why (unsupported site, blocked, login needed): show it.
+          const why = String(stderr).trim().split('\n').filter((l) => l.startsWith('ERROR')).pop() || (err.killed ? 'timeout' : err.message);
+          console.error('yt-dlp failed:', url, why);
+          return fail(new Error('Не нашёл видео на этой странице. ' + why.slice(0, 300)));
+        }
         const info = JSON.parse(out);
         if (!info.url) return fail(new Error('Не нашёл видео на этой странице'));
         const hls = /m3u8/.test(info.protocol || '') || /\.m3u8(\?|$)/.test(info.url);
