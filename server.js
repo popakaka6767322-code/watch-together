@@ -20,6 +20,8 @@ const STATIC = {
   '/manifest.webmanifest': ['application/manifest+json', read('manifest.webmanifest')],
   '/icon-192.png': ['image/png', read('icon-192.png')],
   '/icon-512.png': ['image/png', read('icon-512.png')],
+  // lets Android open invite links in the app (App Links); fingerprint of the APK signing key
+  '/.well-known/assetlinks.json': ['application/json', read('.well-known/assetlinks.json')],
 };
 // Single-file formats only, so no ffmpeg merge is needed: progressive mp4 first, then HLS.
 const FORMAT = 'best[ext=mp4][vcodec!=none][acodec!=none][protocol^=http]/best[vcodec!=none][acodec!=none][protocol*=m3u8]/best[vcodec!=none][acodec!=none]/best';

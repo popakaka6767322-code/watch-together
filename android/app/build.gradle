@@ -12,6 +12,7 @@ android {
         targetSdk 35
         versionCode build
         versionName "0.1.$build"
+        manifestPlaceholders = [serverHost: new URI(project.property('serverUrl')).host]
         buildConfigField 'String', 'SERVER_URL', "\"${project.property('serverUrl')}\""
     }
     buildFeatures { buildConfig true }

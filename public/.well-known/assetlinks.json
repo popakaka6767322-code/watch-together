@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "app.watchtogether",
+    "sha256_cert_fingerprints": ["DB:C5:0E:C8:A8:4E:28:DE:DC:41:9B:E9:BA:50:0B:57:52:41:0F:59:C4:8F:6D:8B:06:83:EE:23:2F:8D:92:CB"]
+  }
+}]

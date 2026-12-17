@@ -82,8 +82,15 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(root);
-        if (saved != null) web.restoreState(saved);
+        if (getIntent().getData() != null) web.loadUrl(getIntent().getDataString()); // opened from an invite link
+        else if (saved != null) web.restoreState(saved);
         else web.loadUrl(BuildConfig.SERVER_URL + "/");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) { // invite link tapped while the app is already open
+        super.onNewIntent(intent);
+        if (intent.getData() != null) web.loadUrl(intent.getDataString());
     }
 
     @Override

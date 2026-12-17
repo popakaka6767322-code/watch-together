@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml']
+  schedule: [{ cron: '17 3 * * 1' }] # weekly: touching the cache keeps the signing key from being evicted
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,13 +16,22 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
-      # shortcut: debug key kept in the Actions cache (evicted after 7 unused days, then the app
-      # must be reinstalled once); a release key in a repository secret is the upgrade for Google Play.
+      # shortcut: debug key kept in the Actions cache (the weekly run keeps it; if it is ever lost,
+      # the app must be reinstalled and assetlinks.json updated); a release key in a repository
+      # secret is the upgrade for Google Play.
       - uses: actions/cache@v4
         with: { path: ~/.android/debug.keystore, key: debug-keystore }
-      - run: gradle -p android assembleDebug
-      - run: mv android/app/build/outputs/apk/debug/app-debug.apk watch-together.apk
+      - if: github.event_name != 'schedule'
+        run: gradle -p android assembleDebug
+      - name: Invite links work only if public/.well-known/assetlinks.json has this key
+        if: github.event_name != 'schedule'
+        run: |
+          fp=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}')
+          grep -q "$fp" public/.well-known/assetlinks.json || echo "::warning::signing key changed, put $fp into public/.well-known/assetlinks.json"
+      - if: github.event_name != 'schedule'
+        run: mv android/app/build/outputs/apk/debug/app-debug.apk watch-together.apk
       - name: Publish as the "latest" release
+        if: github.event_name != 'schedule'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release delete latest --yes --cleanup-tag || true
