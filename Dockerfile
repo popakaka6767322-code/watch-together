@@ -1,8 +1,8 @@
 FROM node:22-slim
-# yt-dlp needs Python; it is fetched fresh on every build because sites change often.
-RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates curl \
- && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
- && chmod +x /usr/local/bin/yt-dlp && apt-get purge -y curl && rm -rf /var/lib/apt/lists/*
+# Standalone yt-dlp: bundles Python and curl_cffi (browser impersonation for Cloudflare-protected sites).
+# Fetched fresh on every build because sites change often.
+ADD https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux /usr/local/bin/yt-dlp
+RUN chmod 755 /usr/local/bin/yt-dlp
 WORKDIR /app
 COPY package.json server.js ./
 COPY public ./public

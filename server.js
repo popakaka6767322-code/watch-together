@@ -113,7 +113,7 @@ async function proxy(req, res, q) {
 // --- yt-dlp: page link -> playable file ---
 function resolve(url) {
   return new Promise((ok, fail) => {
-    execFile('yt-dlp', ['-J', '--no-playlist', '--no-warnings', '--js-runtimes', 'node', '-f', FORMAT, '--', url],
+    execFile('yt-dlp', ['-J', '--no-playlist', '--no-warnings', '--js-runtimes', 'node', '--extractor-args', 'generic:impersonate', '-f', FORMAT, '--', url],
       { timeout: 90000, maxBuffer: 50 * 1024 * 1024 }, (err, out, stderr) => {
         if (err) {
           // yt-dlp's last ERROR line says why (unsupported site, blocked, login needed): show it.
