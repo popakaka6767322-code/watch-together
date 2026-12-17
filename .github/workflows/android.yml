@@ -16,18 +16,22 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
-      # shortcut: debug key kept in the Actions cache (the weekly run keeps it; if it is ever lost,
+      # shortcut: signing key kept in the Actions cache (the weekly run keeps it; if it is ever lost,
       # the app must be reinstalled and assetlinks.json updated); a release key in a repository
       # secret is the upgrade for Google Play.
       - uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: debug-keystore }
+        with: { path: ~/wt.keystore, key: wt-keystore }
       - if: github.event_name != 'schedule'
-        run: gradle -p android assembleDebug
+        run: |
+          [ -f ~/wt.keystore ] || keytool -genkeypair -keystore ~/wt.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          WT_KEYSTORE=$HOME/wt.keystore gradle -p android assembleDebug
       - name: Invite links work only if public/.well-known/assetlinks.json has this key
         if: github.event_name != 'schedule'
         run: |
-          fp=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}')
-          grep -q "$fp" public/.well-known/assetlinks.json || echo "::warning::signing key changed, put $fp into public/.well-known/assetlinks.json"
+          fp=$(keytool -list -v -keystore ~/wt.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}')
+          echo "Signing key SHA256: $fp"
+          grep -qF "${fp:-no key}" public/.well-known/assetlinks.json || echo "::warning::signing key changed, put $fp into public/.well-known/assetlinks.json"
       - if: github.event_name != 'schedule'
         run: mv android/app/build/outputs/apk/debug/app-debug.apk watch-together.apk
       - name: Publish as the "latest" release
