@@ -2,66 +2,93 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#111">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
 <title>Смотрим вместе</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
 <style>
+  :root { --bg: #0f1115; --surface: #181b22; --line: #262a33; --text: #e9ecf1; --muted: #8b93a1; --accent: #4c6ef5; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: #111; color: #eee; display: flex; flex-direction: column; height: 100dvh; }
-  header { display: flex; gap: 8px; padding: 8px; flex-wrap: wrap; }
-  input, button { font: inherit; border-radius: 8px; border: 1px solid #333; background: #1d1d1d; color: #eee; padding: 10px 12px; min-height: 44px; }
-  button { background: #3b5bdb; border-color: #3b5bdb; cursor: pointer; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; }
+  input, button { font: inherit; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); padding: 10px 14px; min-height: 44px; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
   button:disabled { opacity: .5; }
-  #url { flex: 1 1 240px; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--text); font-weight: 500; }
+  header { padding: max(8px, env(safe-area-inset-top)) 12px 10px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--line); }
+  .bar { display: flex; align-items: center; gap: 10px; }
+  .brand { font-weight: 700; font-size: 18px; }
+  #viewers { color: var(--muted); font-size: 13px; margin-right: auto; }
+  .bar button { min-height: 38px; padding: 6px 12px; }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; min-width: 0; }
   main { flex: 1; display: flex; min-height: 0; }
-  #stage { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; background: #000; }
-  video { width: 100%; flex: 1; min-height: 0; background: #000; }
-  #info { padding: 6px 10px; color: #aaa; font-size: 13px; background: #111; }
+  #left { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #stage { flex: 1; position: relative; background: #000; min-height: 0; }
+  video { display: block; width: 100%; height: 100%; background: #000; }
+  #stage.empty video { visibility: hidden; }
+  #empty { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--muted); }
+  #empty b { color: var(--text); font-size: 17px; }
+  #stage.empty #empty { display: flex; }
+  #info { padding: 8px 12px; color: var(--muted); font-size: 13px; }
+  #info:empty { display: none; }
   #join { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #000c; }
-  #join button { font-size: 18px; padding: 14px 24px; }
-  #gate { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: #111; text-align: center; }
-  #gate input { flex: none; width: min(320px, 100%); }
-  aside { width: 320px; display: flex; flex-direction: column; border-left: 1px solid #222; }
-  #log { flex: 1; overflow-y: auto; padding: 8px; margin: 0; list-style: none; }
-  #log li { margin: 4px 0; overflow-wrap: anywhere; }
-  #log b { color: #91a7ff; }
-  form { display: flex; gap: 6px; padding: 8px; }
-  form input { flex: 1; min-width: 0; }
+  #join button { font-size: 17px; padding: 14px 24px; }
+  #gate { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg); text-align: center; }
+  #gate p { margin: 0; color: var(--muted); }
+  #gate input { width: min(320px, 100%); }
+  aside { width: 340px; display: flex; flex-direction: column; border-left: 1px solid var(--line); min-height: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 10px 12px; margin: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  #log:empty::before { content: "Сообщений пока нет. Напишите что-нибудь"; color: var(--muted); margin: auto; text-align: center; }
+  #log li { background: var(--surface); border-radius: 12px; padding: 6px 10px; align-self: flex-start; max-width: 90%; overflow-wrap: anywhere; }
+  #log b { display: block; color: #91a7ff; font-size: 12px; font-weight: 600; }
+  #chat { display: flex; gap: 8px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  #chat input { flex: 1; min-width: 0; }
+  #chat button { width: 48px; padding: 0; }
   @media (max-width: 760px) {
     main { flex-direction: column; }
-    #stage { flex: none; }
-    video { flex: none; aspect-ratio: 16 / 9; max-height: 50dvh; }
-    aside { width: auto; flex: 1; min-height: 0; border-left: 0; border-top: 1px solid #222; }
+    #left { flex: none; }
+    #stage { flex: none; aspect-ratio: 16 / 9; max-height: 45dvh; }
+    aside { width: auto; flex: 1; border-left: 0; border-top: 1px solid var(--line); }
   }
 </style>
 </head>
 <body>
 <header>
-  <input id="url" type="url" placeholder="Ссылка на страницу с видео" aria-label="Ссылка на страницу с видео">
-  <button id="open">Открыть</button>
-  <button id="share">Пригласить</button>
-  <button id="install" hidden>Установить</button>
+  <div class="bar">
+    <span class="brand">Вместе</span>
+    <span id="viewers"></span>
+    <button id="install" class="ghost" hidden>Установить</button>
+    <button id="share" class="ghost">Пригласить</button>
+  </div>
+  <div class="row">
+    <input id="url" type="url" inputmode="url" placeholder="Ссылка на видео" aria-label="Ссылка на страницу с видео">
+    <button id="open">Открыть</button>
+  </div>
 </header>
 <main>
-  <section id="stage">
-    <video id="video" controls playsinline></video>
-    <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
-    <form id="gate">
-      <p id="gateMsg"></p>
-      <input id="pw" type="password" placeholder="Пароль для создания комнаты" aria-label="Пароль для создания комнаты" autocomplete="current-password">
-      <button>Создать комнату</button>
-    </form>
-    <div id="info" role="status">Вставьте ссылку на страницу с видео и нажмите «Открыть».</div>
-  </section>
+  <div id="left">
+    <section id="stage" class="empty">
+      <!-- transparent poster: Android WebView otherwise draws a grey placeholder -->
+      <video id="video" controls playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+      <div id="empty"><b>Вставьте ссылку на видео выше</b>Rutube, VK Видео, YouTube и другие сайты. Потом нажмите «Пригласить».</div>
+      <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
+      <form id="gate">
+        <p id="gateMsg"></p>
+        <input id="pw" type="password" placeholder="Пароль для создания комнаты" aria-label="Пароль для создания комнаты" autocomplete="current-password">
+        <button>Создать комнату</button>
+      </form>
+    </section>
+    <div id="info" role="status"></div>
+  </div>
   <aside>
     <ul id="log" aria-live="polite"></ul>
     <form id="chat">
-      <input id="msg" placeholder="Сообщение" aria-label="Сообщение" autocomplete="off">
-      <button>➤</button>
+      <input id="msg" placeholder="Сообщение" aria-label="Сообщение" autocomplete="off" enterkeyhint="send">
+      <button aria-label="Отправить">➤</button>
     </form>
   </aside>
 </main>
@@ -132,7 +159,9 @@ const es = new EventSource('/events?room=' + room);
 es.onerror = () => { if (es.readyState === EventSource.CLOSED) gate('Комната не найдена: её закрыли или ссылка устарела. Создайте новую.'); };
 es.addEventListener('state', (e) => {
   st = JSON.parse(e.data); stAt = performance.now();
-  if (st.video) info(`${st.video.title} · зрителей: ${st.viewers}`);
+  $('viewers').textContent = st.viewers > 1 ? `👥 ${st.viewers} смотрят` : '👤 вы одни';
+  $('stage').classList.toggle('empty', !st.video);
+  if (st.video) info(st.video.title);
   apply();
 });
 es.addEventListener('chat', (e) => {

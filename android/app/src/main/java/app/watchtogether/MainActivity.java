@@ -4,9 +4,11 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -64,7 +66,22 @@ public class MainActivity extends Activity {
             }
         };
         web.setWebChromeClient(chrome);
-        setContentView(web);
+        // Android 15 draws apps under the status/navigation bars and keyboard: pad the page out of them.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0F1115);
+        root.addView(web);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarColor(0);
+            getWindow().setNavigationBarColor(0);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
+                v.setPadding(i.left, i.top, i.right, i.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(root);
         if (saved != null) web.restoreState(saved);
         else web.loadUrl(BuildConfig.SERVER_URL + "/");
     }
