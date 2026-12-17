@@ -138,6 +138,27 @@ function resolve(url) {
   });
 }
 
+// --- YouTube: played by its official embedded player, not downloaded ---
+function youtubeId(link) {
+  let u;
+  try { u = new URL(link); } catch { return null; }
+  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  const id = host === 'youtu.be' ? u.pathname.slice(1)
+    : host === 'youtube.com' ? u.searchParams.get('v') || (u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/) || [])[1]
+    : null;
+  return /^[\w-]{11}$/.test(id || '') ? id : null;
+}
+
+async function youtube(id) {
+  // oEmbed gives the title and says whether the owner allows embedding.
+  const r = await fetch(`https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=${id}`,
+    { signal: AbortSignal.timeout(5000) }).catch(() => null);
+  if (r && r.status === 401) throw new Error('Автор запретил смотреть это видео вне YouTube');
+  if (r && (r.status === 404 || r.status === 400)) throw new Error('Видео на YouTube не найдено');
+  const title = r && r.ok ? (await r.json().catch(() => ({}))).title : null;
+  return { youtube: id, title: title || 'YouTube' };
+}
+
 // --- rooms: created with the password, joined by anyone who has the link ---
 const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const reap = (id) => setTimeout(() => { const r = rooms.get(id); if (r && !r.clients.size) rooms.delete(id); }, 3600e3).unref();
@@ -179,7 +200,8 @@ async function api(action, body, res) {
   if (!r) return send(res, 404, 'Комната не найдена');
   if (action === 'load') {
     let video;
-    try { video = await resolve(await checkUrl(String(body.url || '').trim())); } catch (e) { return send(res, 422, e.message); }
+    const url = String(body.url || '').trim(), yt = youtubeId(url);
+    try { video = yt ? await youtube(yt) : await resolve(await checkUrl(url)); } catch (e) { return send(res, 422, e.message); }
     Object.assign(r, { video: { ...video, v: ++r.v }, playing: false, time: 0, at: Date.now() });
   } else if (action === 'state') {
     const time = Number(body.time);
@@ -238,4 +260,4 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (require.main === module) server.listen(PORT, () => console.log(`watch-together on :${PORT}`));
-module.exports = { server, rewritePlaylist, proxied, unsign, isPrivate };
+module.exports = { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId };

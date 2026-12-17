@@ -1,7 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert');
 process.env.ROOM_PASSWORD = 'secret';
-const { server, rewritePlaylist, proxied, unsign, isPrivate } = require('../server');
+const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId } = require('../server');
+
+test('YouTube links of every shape give the video id', () => {
+  for (const u of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1s', 'https://youtu.be/dQw4w9WgXcQ?si=x', 'https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ',
+    'https://youtube.com/shorts/dQw4w9WgXcQ', 'https://www.youtube.com/live/dQw4w9WgXcQ', 'https://music.youtube.com/watch?v=dQw4w9WgXcQ']) assert.strictEqual(youtubeId(u), 'dQw4w9WgXcQ', u);
+  for (const u of ['https://rutube.ru/video/abc/', 'https://www.youtube.com/@channel', 'https://notyoutube.com/watch?v=dQw4w9WgXcQ', 'nonsense']) assert.strictEqual(youtubeId(u), null, u);
+});
 
 test('proxy links are signed and cannot be forged', () => {
   const p = new URLSearchParams(proxied('https://cdn.example/v.mp4', { Referer: 'https://site.example/' }).split('?')[1]);

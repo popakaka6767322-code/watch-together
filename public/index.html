@@ -30,6 +30,9 @@
   #stage { flex: 1; position: relative; background: #000; min-height: 0; }
   video { display: block; width: 100%; height: 100%; background: #000; }
   #stage.empty video { visibility: hidden; }
+  #yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: none; }
+  #stage.yt #yt { display: block; }
+  #stage.yt video { display: none; }
   #empty { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--muted); }
   #empty b { color: var(--text); font-size: 17px; }
   #stage.empty #empty { display: flex; }
@@ -74,6 +77,7 @@
     <section id="stage" class="empty">
       <!-- transparent poster: Android WebView otherwise draws a grey placeholder -->
       <video id="video" controls playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+      <div id="yt"></div>
       <div id="empty"><b>Вставьте ссылку на видео выше</b>Rutube, VK Видео, YouTube и другие сайты. Потом нажмите «Пригласить».</div>
       <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
       <form id="gate">
@@ -101,6 +105,41 @@ const name = localStorage.name || (localStorage.name = 'Гость ' + Math.floo
 let st = null, stAt = 0;          // last room state and when it arrived
 let loadedV = 0, src = null, hls = null, joined = false;
 
+// YouTube plays in its own embedded player; these helpers let the sync code drive either one.
+let yt = null, ytReady = false, ytWant = null;
+const isYT = () => !!(st && st.video && st.video.youtube);
+const pReady = () => isYT() ? ytReady : video.readyState >= 1;
+const pTime = () => isYT() ? yt.getCurrentTime() : video.currentTime;
+const pPaused = () => isYT() ? ![1, 3].includes(yt.getPlayerState()) : video.paused; // 1 playing, 3 buffering
+const pSeek = (t) => isYT() ? yt.seekTo(t, true) : (video.currentTime = t);
+const pPlay = () => isYT() ? (yt.playVideo(), Promise.resolve()) : video.play();
+const pPause = () => isYT() ? yt.pauseVideo() : video.pause();
+
+function loadYT(id) {
+  if (ytReady) return yt.cueVideoById(id);
+  ytWant = id;
+  if (window.YT) return;
+  window.onYouTubeIframeAPIReady = () => {
+    yt = new YT.Player('yt', {
+      videoId: ytWant, playerVars: { playsinline: 1, rel: 0, origin: location.origin },
+      events: {
+        onReady: () => { ytReady = true; apply(); },
+        onStateChange: (e) => { if (e.data === 1 || e.data === 2) local(); },
+      },
+    });
+  };
+  document.head.append(Object.assign(document.createElement('script'), { src: 'https://www.youtube.com/iframe_api' }));
+}
+// The YouTube player has no "seeked" event: a jump in its time that playback does not explain is a seek.
+// A jump onto the room's time is our own apply(), not the viewer.
+let ytLast = null;
+setInterval(() => {
+  if (!isYT() || !ytReady || !joined) return (ytLast = null);
+  const t = yt.getCurrentTime(), now = performance.now();
+  if (ytLast && Math.abs(t - ytLast.t - (ytLast.playing ? (now - ytLast.at) / 1000 : 0)) > 2 && Math.abs(t - expected()) > 1.5) local();
+  ytLast = { t, at: now, playing: !pPaused() };
+}, 500);
+
 const expected = () => st.playing ? st.time + (performance.now() - stAt) / 1000 : st.time;
 const info = (t) => { $('info').textContent = t; };
 const post = (action, body) => fetch('/api/' + action, { method: 'POST', body: JSON.stringify({ room, ...body }) });
@@ -116,6 +155,7 @@ function setSrc(url, isHls) {
 }
 // Direct link first (no load on our server); if the site refuses, go through the proxy.
 function fallback() {
+  if (isYT() || !video.getAttribute('src') && !hls) return;
   if (src === 'direct') { src = 'proxy'; setSrc(st.video.proxied, st.video.hls); }
   else info('Это видео не воспроизводится в браузере.');
 }
@@ -123,7 +163,15 @@ video.addEventListener('error', fallback);
 
 function load(v) {
   loadedV = v.v; src = 'direct';
-  setSrc(v.direct, v.hls);
+  $('stage').classList.toggle('yt', !!v.youtube);
+  if (v.youtube) {
+    if (hls) { hls.destroy(); hls = null; }
+    video.removeAttribute('src'); video.load();
+    loadYT(v.youtube);
+  } else {
+    if (ytReady) yt.stopVideo();
+    setSrc(v.direct, v.hls);
+  }
   info(v.title);
 }
 
@@ -132,22 +180,22 @@ function apply() {
   if (!st || !st.video) return;
   if (st.video.v !== loadedV) load(st.video);
   $('join').style.display = joined ? 'none' : 'flex';
-  if (!joined || video.readyState < 1) return;
+  if (!joined || !pReady()) return;
   const t = expected();
-  if (Math.abs(video.currentTime - t) > 1) video.currentTime = t;
-  if (st.playing && video.paused) video.play().catch(() => { joined = false; apply(); });
-  if (!st.playing && !video.paused) video.pause();
+  if (Math.abs(pTime() - t) > 1) pSeek(t);
+  if (st.playing && pPaused()) pPlay().catch(() => { joined = false; apply(); });
+  if (!st.playing && !pPaused()) pPause();
 }
 setInterval(apply, 2000);
 video.addEventListener('loadedmetadata', apply);
 
 // Send only real local changes: our own apply() leaves the player matching the room state.
 function local() {
-  if (!st || !st.video || !joined || video.readyState < 1) return;
-  const playing = !video.paused;
-  if (playing === st.playing && Math.abs(video.currentTime - expected()) < 1.5) return;
-  st = { ...st, playing, time: video.currentTime }; stAt = performance.now();
-  post('state', { playing, time: video.currentTime });
+  if (!st || !st.video || !joined || !pReady()) return;
+  const playing = !pPaused(), time = pTime();
+  if (playing === st.playing && Math.abs(time - expected()) < 1.5) return;
+  st = { ...st, playing, time }; stAt = performance.now();
+  post('state', { playing, time });
 }
 for (const e of ['play', 'pause', 'seeked']) video.addEventListener(e, local);
 
