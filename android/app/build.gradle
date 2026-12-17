@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+
+// CI run number makes every build an upgrade of the previous one.
+def build = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+
+android {
+    namespace 'app.watchtogether'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.watchtogether'
+        minSdk 24
+        targetSdk 35
+        versionCode build
+        versionName "0.1.$build"
+        buildConfigField 'String', 'SERVER_URL', "\"${project.property('serverUrl')}\""
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

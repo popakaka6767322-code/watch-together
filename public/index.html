@@ -180,6 +180,7 @@ $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('open').c
 
 $('share').onclick = async () => {
   const link = location.href;
+  if (window.Android) return Android.share(link); // the Android app's share sheet
   if (navigator.share) return navigator.share({ title: 'Смотрим вместе', url: link }).catch(() => {});
   await navigator.clipboard.writeText(link);
   info('Ссылка на комнату скопирована');
