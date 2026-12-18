@@ -275,6 +275,7 @@ es.addEventListener('state', (e) => {
   $('viewers').textContent = st.viewers > 1 ? `👥 ${st.viewers}` : "👤 1";
   $('stage').classList.toggle('empty', !st.video);
   if (st.video) info(st.video.title);
+  if (pendingShare) { pendingShare = false; $('open').click(); }
   apply();
 });
 es.addEventListener('chat', (e) => {
@@ -318,6 +319,9 @@ $('open').onclick = async () => {
   if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
   joined = true; $('url').value = '';
 };
+// The Android app hands over links shared from YouTube and other apps; they wait until the room is connected.
+let pendingShare = false;
+window.shareIn = (link) => { $('url').value = link; if (st) $('open').click(); else pendingShare = true; };
 $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('open').click(); });
 
 $('share').onclick = async () => {

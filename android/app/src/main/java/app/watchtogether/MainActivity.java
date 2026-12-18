@@ -16,6 +16,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONObject;
 
 // The app is the watch-together site in a WebView, plus what a browser tab lacks:
 // native fullscreen video, the system share sheet, and the back button.
@@ -24,6 +27,8 @@ public class MainActivity extends Activity {
     private View fullscreen;
     private WebChromeClient.CustomViewCallback exitFullscreen;
     private WebChromeClient chrome; // WebView.getWebChromeClient() needs Android 8+
+    private String shared;  // video link from another app's "Share", waiting for the page
+    private boolean loaded; // the page has finished loading and can take it
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -42,6 +47,17 @@ public class MainActivity extends Activity {
                 if (host.equals(request.getUrl().getHost())) return false; // our server stays in the app
                 startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
                 return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                loaded = false; // a page that is still loading would lose the link
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                loaded = true;
+                deliverShared();
             }
         });
         chrome = new WebChromeClient() {
@@ -82,6 +98,7 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(root);
+        if (saved == null) takeShared(getIntent()); // started from another app's "Share"
         if (getIntent().getData() != null) web.loadUrl(getIntent().getDataString()); // opened from an invite link
         else if (saved != null) web.restoreState(saved);
         else web.loadUrl(BuildConfig.SERVER_URL + "/");
@@ -91,6 +108,21 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) { // invite link tapped while the app is already open
         super.onNewIntent(intent);
         if (intent.getData() != null) web.loadUrl(intent.getDataString());
+        takeShared(intent);
+        deliverShared();
+    }
+
+    // Apps share "Title https://..." or just the link: keep the first link.
+    private void takeShared(Intent intent) {
+        if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
+        Matcher m = Pattern.compile("https?://\\S+").matcher(String.valueOf(intent.getStringExtra(Intent.EXTRA_TEXT)));
+        if (m.find()) shared = m.group();
+    }
+
+    private void deliverShared() {
+        if (shared == null || !loaded) return;
+        web.evaluateJavascript("window.shareIn && shareIn(" + JSONObject.quote(shared) + ")", null);
+        shared = null;
     }
 
     @Override
