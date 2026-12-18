@@ -21,7 +21,7 @@
   header { padding: max(8px, env(safe-area-inset-top)) 12px 10px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--line); }
   .bar { display: flex; align-items: center; gap: 10px; }
   .brand { font-weight: 700; font-size: 18px; }
-  #viewers { color: var(--muted); font-size: 13px; margin-right: auto; }
+  #viewers { color: var(--muted); font-size: 14px; margin-right: auto; white-space: nowrap; }
   .bar button { min-height: 38px; padding: 6px 12px; }
   .row { display: flex; gap: 8px; }
   .row input { flex: 1; min-width: 0; }
@@ -63,7 +63,7 @@
 <header>
   <div class="bar">
     <span class="brand">Вместе</span>
-    <span id="viewers"></span>
+    <span id="viewers" title="Сколько человек в комнате"></span>
     <button id="install" class="ghost" hidden>Установить</button>
     <button id="share" class="ghost">Пригласить</button>
   </div>
@@ -207,7 +207,7 @@ const es = new EventSource('/events?room=' + room);
 es.onerror = () => { if (es.readyState === EventSource.CLOSED) gate('Комната не найдена: её закрыли или ссылка устарела. Создайте новую.'); };
 es.addEventListener('state', (e) => {
   st = JSON.parse(e.data); stAt = performance.now();
-  $('viewers').textContent = st.viewers > 1 ? `👥 ${st.viewers} смотрят` : '👤 вы одни';
+  $('viewers').textContent = st.viewers > 1 ? `👥 ${st.viewers}` : "👤 1";
   $('stage').classList.toggle('empty', !st.video);
   if (st.video) info(st.video.title);
   apply();
