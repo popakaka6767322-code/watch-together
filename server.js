@@ -156,7 +156,7 @@ async function youtube(id) {
   if (r && r.status === 401) throw new Error('Автор запретил смотреть это видео вне YouTube');
   if (r && (r.status === 404 || r.status === 400)) throw new Error('Видео на YouTube не найдено');
   const title = r && r.ok ? (await r.json().catch(() => ({}))).title : null;
-  return { youtube: id, title: title || 'YouTube' };
+  return { youtube: id, title: title || 'YouTube', page: `https://www.youtube.com/watch?v=${id}` };
 }
 
 // --- rooms: created with the password, joined by anyone who has the link ---

@@ -36,6 +36,22 @@
   #empty { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--muted); }
   #empty b { color: var(--text); font-size: 17px; }
   #stage.empty #empty { display: flex; }
+  #empty button { margin: 6px 0 2px; }
+  #picker { position: fixed; inset: 0; z-index: 10; background: #000b; display: flex; align-items: flex-end; justify-content: center; }
+  #picker[hidden] { display: none; }
+  .sheet { background: var(--surface); width: 100%; max-width: 560px; max-height: 88dvh; overflow-y: auto; border-radius: 20px 20px 0 0; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .sheet-head b { font-size: 20px; }
+  .sheet-head button { min-height: 38px; width: 38px; padding: 0; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tile { min-height: 76px; border-radius: 16px; border: 0; background: var(--c); color: #fff; text-decoration: none; display: flex; flex-direction: column; justify-content: center; padding: 10px 14px; font-weight: 700; font-size: 18px; text-align: left; }
+  .tile small { font-weight: 400; font-size: 12px; opacity: .85; }
+  .sheet h3 { display: flex; justify-content: space-between; align-items: center; margin: 20px 0 8px; font-size: 16px; }
+  .sheet h3 button { min-height: 30px; padding: 2px 10px; font-size: 13px; }
+  #hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  #hist:empty::before { content: "Здесь появятся видео, которые вы смотрели"; color: var(--muted); font-size: 14px; }
+  #hist button { width: 100%; text-align: left; background: var(--bg); border-color: var(--line); color: var(--text); font-weight: 500; display: flex; flex-direction: column; }
+  #hist small { color: var(--muted); font-weight: 400; font-size: 12px; overflow-wrap: anywhere; }
   #info { padding: 8px 12px; color: var(--muted); font-size: 13px; }
   #info:empty { display: none; }
   #join { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #000c; }
@@ -68,6 +84,7 @@
     <button id="share" class="ghost">Пригласить</button>
   </div>
   <div class="row">
+    <button id="pick" class="ghost" aria-label="Сервисы и история">▦</button>
     <input id="url" type="url" inputmode="url" placeholder="Ссылка на видео" aria-label="Ссылка на страницу с видео">
     <button id="open">Открыть</button>
   </div>
@@ -78,7 +95,7 @@
       <!-- transparent poster: Android WebView otherwise draws a grey placeholder -->
       <video id="video" controls playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
       <div id="yt"></div>
-      <div id="empty"><b>Вставьте ссылку на видео выше</b>Rutube, VK Видео, YouTube и другие сайты. Потом нажмите «Пригласить».</div>
+      <div id="empty"><b>Что будем смотреть?</b><button id="emptyPick">Выбрать сервис</button>или вставьте ссылку на видео сверху</div>
       <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
       <form id="gate">
         <p id="gateMsg"></p>
@@ -96,6 +113,21 @@
     </form>
   </aside>
 </main>
+<!-- service picker and watch history -->
+<div id="picker" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
+    <div class="sheet-head"><b id="pickTitle">Что смотрим?</b><button id="pickClose" class="ghost" aria-label="Закрыть">✕</button></div>
+    <div class="tiles">
+      <a class="tile" target="_blank" rel="noopener" href="https://www.youtube.com/" style="--c:#e62117">YouTube<small>видео и Shorts</small></a>
+      <a class="tile" target="_blank" rel="noopener" href="https://rutube.ru/" style="--c:#1a1a4b">Rutube<small>фильмы, шоу, блоги</small></a>
+      <a class="tile" target="_blank" rel="noopener" href="https://vkvideo.ru/" style="--c:#0a66e8">VK Видео<small>видео ВКонтакте</small></a>
+      <a class="tile" target="_blank" rel="noopener" href="https://drive.google.com/" data-hint="drive" style="--c:#188038">Google Диск<small>свои видео</small></a>
+      <button class="tile" id="other" style="--c:#3a3f4b">Другой сайт<small>любая ссылка на видео</small></button>
+    </div>
+    <h3>История <button id="histClear" class="ghost">Очистить</button></h3>
+    <ul id="hist"></ul>
+  </div>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -173,7 +205,40 @@ function load(v) {
     setSrc(v.direct, v.hls);
   }
   info(v.title);
+  remember(v);
 }
+
+// Watch history: kept on this device only, newest first.
+const HIST = 'history';
+const histGet = () => { try { return JSON.parse(localStorage[HIST] || '[]'); } catch { return []; } };
+function remember(v) {
+  if (!v.page) return;
+  localStorage[HIST] = JSON.stringify([{ url: v.page, title: v.title, at: Date.now() }, ...histGet().filter((h) => h.url !== v.page)].slice(0, 30));
+}
+function renderHist() {
+  $('hist').replaceChildren(...histGet().map((h) => {
+    const b = document.createElement('button');
+    let host = h.url; try { host = new URL(h.url).hostname.replace(/^(www|m)\./, ''); } catch {}
+    b.append(h.title || h.url, Object.assign(document.createElement('small'), { textContent: `${host} · ${new Date(h.at).toLocaleDateString('ru')}` }));
+    b.onclick = () => { closePicker(); $('url').value = h.url; $('open').click(); };
+    const li = document.createElement('li'); li.append(b); return li;
+  }));
+}
+// The picker is a history entry so the phone's Back button closes it.
+function openPicker() { renderHist(); $('picker').hidden = false; history.pushState({ picker: 1 }, ''); }
+function closePicker() { if (!$('picker').hidden) history.back(); }
+addEventListener('popstate', () => { $('picker').hidden = true; });
+$('pick').onclick = $('emptyPick').onclick = openPicker;
+$('pickClose').onclick = closePicker;
+$('picker').onclick = (e) => { if (e.target === $('picker')) closePicker(); };
+$('other').onclick = () => { closePicker(); $('url').focus(); };
+$('histClear').onclick = () => { localStorage.removeItem(HIST); renderHist(); };
+for (const a of document.querySelectorAll('a.tile')) a.addEventListener('click', () => {
+  closePicker();
+  info(a.dataset.hint === 'drive'
+    ? 'На Диске: ⋮ у видео → «Открыть доступ» → «Все, у кого есть ссылка» → «Копировать ссылку». Потом вставьте её сверху.'
+    : 'Найдите видео, нажмите «Поделиться» → «Копировать ссылку» и вставьте её сверху.');
+});
 
 // Bring the local player to the room state.
 function apply() {
