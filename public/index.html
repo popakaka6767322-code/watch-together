@@ -67,6 +67,57 @@
   #chat { display: flex; gap: 8px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
   #chat input { flex: 1; min-width: 0; }
   #chat button { width: 48px; padding: 0; }
+
+  /* ---- winter theme: everything below this line can be deleted after the holidays ---- */
+  :root { --surface: #161c2bcc; --line: #2a3550; --accent: #3d7bff; --ice: #9fd3ff; }
+  body { background:
+      radial-gradient(60% 40% at 15% 35%, #1f4a8a40, transparent 70%),
+      radial-gradient(50% 35% at 90% 55%, #7b2fa033, transparent 70%),
+      radial-gradient(70% 30% at 50% 100%, #0e5a6a30, transparent 70%), var(--bg); }
+  #snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+  header, main { position: relative; z-index: 1; }
+  header { border-bottom: 0; padding-bottom: 18px; }
+  .brand { background: linear-gradient(90deg, #fff, var(--ice)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand i { display: inline-block; font-style: normal; color: var(--ice); margin-left: 4px; animation: spin 8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  button { background: linear-gradient(135deg, #3d7bff, #38bdf8); border-color: transparent; box-shadow: 0 4px 16px #3d7bff40; transition: transform .12s, box-shadow .2s; }
+  button:active { transform: scale(.96); }
+  button.ghost { background: #ffffff0d; border-color: var(--line); box-shadow: none; }
+  input { background: #0f1524cc; backdrop-filter: blur(6px); }
+  input:focus { outline-color: var(--ice); box-shadow: 0 0 0 4px #9fd3ff22; }
+  /* garland under the header */
+  .garland { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none;
+    background: radial-gradient(120% 14px at 50% -6px, transparent 11px, #3b4560 12px, transparent 13px) 0 0 / 48px 14px repeat-x; }
+  .garland span { width: 8px; height: 11px; margin-top: 3px; border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%; background: var(--b); box-shadow: 0 0 8px 2px var(--b); animation: blink 1.6s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .25; box-shadow: none; } }
+  #stage { border-radius: 0; box-shadow: 0 0 0 1px #9fd3ff14, 0 10px 40px #000a; }
+  #empty { background: radial-gradient(80% 80% at 50% 0%, #1c2d52, #05070d 80%); }
+  #empty b { font-size: 19px; }
+  #empty b::before { content: "🎄 "; }
+  aside { border-color: var(--line); }
+  #log:empty::before { content: "Сообщений пока нет. Напишите что-нибудь ☃️"; }
+  #log li { background: #1b2438d9; border: 1px solid #2a3550; animation: pop .25s ease-out; }
+  #log b { color: var(--ice); }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.97); } }
+  #chat { border-top-color: var(--line); background: #0f1115b3; backdrop-filter: blur(8px); }
+  #picker { background: #02040acc; backdrop-filter: blur(4px); }
+  .sheet { background: linear-gradient(180deg, #1a2540, #121826 40%); border: 1px solid var(--line); border-bottom: 0; animation: up .28s cubic-bezier(.2,.8,.2,1); }
+  @keyframes up { from { transform: translateY(40%); opacity: 0; } }
+  .sheet-head b::after { content: " ❄"; color: var(--ice); }
+  .tile { position: relative; overflow: hidden; background: linear-gradient(160deg, color-mix(in srgb, var(--c) 85%, #fff), var(--c) 60%);
+    box-shadow: inset 0 1px 0 #ffffff55, 0 6px 18px #0006; transition: transform .15s; animation: pop .35s ease-out backwards; }
+  .tile:nth-child(2) { animation-delay: .04s; } .tile:nth-child(3) { animation-delay: .08s; } .tile:nth-child(4) { animation-delay: .12s; } .tile:nth-child(5) { animation-delay: .16s; }
+  .tile:active { transform: scale(.97); }
+  /* a cap of snow on every tile */
+  .tile::before { content: ""; position: absolute; left: -4px; right: -4px; top: -6px; height: 14px; border-radius: 0 0 50% 50% / 0 0 100% 100%;
+    background: radial-gradient(8px 7px at 18% 100%, #fff 98%, transparent) , radial-gradient(10px 8px at 55% 100%, #fff 98%, transparent), radial-gradient(7px 6px at 85% 100%, #fff 98%, transparent), #f4f8ff; opacity: .9; }
+  .tile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 40%, #ffffff30 50%, transparent 60%); transform: translateX(-100%); animation: shine 5s ease-in-out infinite; }
+  @keyframes shine { 15%, 100% { transform: translateX(100%); } }
+  #hist button { background: #0f1524b3; box-shadow: none; }
+  #gate { background: radial-gradient(80% 80% at 50% 0%, #1c2d52, var(--bg) 80%); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } #snow { display: none; } }
+  /* ---- end of winter theme ---- */
+
   @media (max-width: 760px) {
     main { flex-direction: column; }
     #left { flex: none; }
@@ -76,9 +127,11 @@
 </style>
 </head>
 <body>
+<canvas id="snow" aria-hidden="true"></canvas>
 <header>
+  <div class="garland" aria-hidden="true"></div>
   <div class="bar">
-    <span class="brand">Вместе</span>
+    <span class="brand">Вместе<i aria-hidden="true">❄</i></span>
     <span id="viewers" title="Сколько человек в комнате"></span>
     <button id="install" class="ghost" hidden>Установить</button>
     <button id="share" class="ghost">Пригласить</button>
@@ -95,7 +148,7 @@
       <!-- transparent poster: Android WebView otherwise draws a grey placeholder -->
       <video id="video" controls playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
       <div id="yt"></div>
-      <div id="empty"><b>Что будем смотреть?</b><button id="emptyPick">Выбрать сервис</button>или вставьте ссылку на видео сверху</div>
+      <div id="empty"><b>Что посмотрим в праздники?</b><button id="emptyPick">Выбрать сервис</button>или вставьте ссылку на видео сверху</div>
       <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
       <form id="gate">
         <p id="gateMsg"></p>
@@ -338,6 +391,36 @@ $('chat').onsubmit = (e) => {
   if (text) post('chat', { name, text });
   $('msg').value = '';
 };
+
+// Winter theme: garland bulbs and snowfall (skipped when the phone asks for less motion).
+const colors = ['#ff4d5e', '#ffd166', '#06d6a0', '#4cc9f0', '#c77dff'];
+document.querySelector('.garland').append(...Array.from({ length: 18 }, (_, i) => {
+  const b = document.createElement('span');
+  b.style.setProperty('--b', colors[i % colors.length]);
+  b.style.animationDelay = `${(i % 3) * 0.53}s`;
+  return b;
+}));
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const cv = $('snow'), cx = cv.getContext('2d');
+  let flakes = [];
+  const size = () => {
+    cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio;
+    cx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    flakes = Array.from({ length: Math.min(80, Math.round(innerWidth * innerHeight / 7000)) }, () => ({
+      x: Math.random() * innerWidth, y: Math.random() * innerHeight, r: 0.8 + Math.random() * 2.2,
+      v: 0.3 + Math.random() * 0.8, a: Math.random() * 6.28, o: 0.35 + Math.random() * 0.55 }));
+  };
+  size(); addEventListener('resize', size);
+  (function fall() {
+    cx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const f of flakes) {
+      f.y += f.v; f.a += 0.01; f.x += Math.sin(f.a) * 0.4;
+      if (f.y > innerHeight + 4) { f.y = -4; f.x = Math.random() * innerWidth; }
+      cx.globalAlpha = f.o; cx.beginPath(); cx.arc(f.x, f.y, f.r, 0, 6.28); cx.fillStyle = '#fff'; cx.fill();
+    }
+    requestAnimationFrame(fall);
+  })();
+}
 </script>
 </body>
 </html>
