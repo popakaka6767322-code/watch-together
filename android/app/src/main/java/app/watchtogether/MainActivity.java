@@ -45,6 +45,8 @@ public class MainActivity extends Activity {
     private View siteBox;
     private TextView siteTitle;
     private String siteUrl;
+    private Button chatToggle;
+    private boolean chatSmall; // the room under the site is folded to reactions and the message field
     private JavaScriptReplyProxy target; // the frame with the longest video
     private double targetDur;
 
@@ -70,6 +72,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 loaded = false; // a page that is still loading would lose the link
+                showSite(false); // a new room page starts without the split screen
             }
 
             @Override
@@ -101,9 +104,10 @@ public class MainActivity extends Activity {
         };
         web.setWebChromeClient(chrome);
         // Android 15 draws apps under the status/navigation bars and keyboard: pad the page out of them.
-        FrameLayout root = new FrameLayout(this);
+        // The film's site and the room share the screen: site above, room (chat, reactions) below.
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0F1115);
-        root.addView(web);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             getWindow().setStatusBarColor(0);
@@ -116,6 +120,7 @@ public class MainActivity extends Activity {
             });
         }
         buildSite(root);
+        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         if (saved == null) takeShared(getIntent()); // started from another app's "Share"
         if (getIntent().getData() != null) web.loadUrl(getIntent().getDataString()); // opened from an invite link
@@ -144,7 +149,7 @@ public class MainActivity extends Activity {
         shared = null;
     }
 
-    private void buildSite(FrameLayout root) {
+    private void buildSite(LinearLayout root) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackgroundColor(0xFF0F1115);
@@ -158,8 +163,11 @@ public class MainActivity extends Activity {
         siteTitle.setSingleLine(true);
         siteTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         siteTitle.setPadding(24, 0, 24, 0);
+        chatToggle = new Button(this);
+        chatToggle.setOnClickListener(v -> { chatSmall = !chatSmall; showSite(true); });
         bar.addView(back);
         bar.addView(siteTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(chatToggle);
 
         site = new WebView(this);
         WebSettings s = site.getSettings();
@@ -183,7 +191,7 @@ public class MainActivity extends Activity {
         box.addView(bar);
         box.addView(site, new LinearLayout.LayoutParams(-1, 0, 1));
         box.setVisibility(View.GONE);
-        root.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1.4f)); // the site gets ~60% of the height
         siteBox = box;
 
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -219,7 +227,14 @@ public class MainActivity extends Activity {
     }
 
     private void showSite(boolean show) {
+        if (siteBox == null) return;
         siteBox.setVisibility(show ? View.VISIBLE : View.GONE);
+        chatToggle.setText(chatSmall ? "Чат ▴" : "Чат ▾");
+        chatToggle.setContentDescription(chatSmall ? "Развернуть чат" : "Свернуть чат");
+        // folded: just the reactions row and the message field of the room page (about 120 CSS px)
+        int small = Math.round(120 * getResources().getDisplayMetrics().density);
+        web.setLayoutParams(show && chatSmall ? new LinearLayout.LayoutParams(-1, small) : new LinearLayout.LayoutParams(-1, 0, 1));
+        web.evaluateJavascript("document.body && document.body.classList.toggle('split', " + show + ")", null);
     }
 
     @Override

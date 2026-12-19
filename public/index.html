@@ -182,6 +182,12 @@
     #stage { flex: none; aspect-ratio: 16 / 9; max-height: 45dvh; }
     aside { width: auto; flex: 1; border-left: 0; border-top: 1px solid var(--line); }
   }
+  /* "any site" in the Android app: the site's browser sits above this page, which keeps only reactions and chat */
+  body.split header, body.split #stage, body.split #info, body.split #asSite, body.split #queueBox { display: none !important; }
+  body.split main { flex-direction: column; }
+  body.split #left { flex: none; }
+  body.split #reacts { padding-top: 8px; }
+  body.split aside { width: auto; flex: 1; border: 0; }
 </style>
 </head>
 <body>
@@ -552,7 +558,7 @@ function fly(e) {
   const f = el('span', e, 'fly');
   f.style.left = 8 + Math.random() * 80 + '%';
   f.style.setProperty('--dx', Math.round(Math.random() * 80 - 40) + 'px');
-  $('stage').append(f);
+  (document.body.classList.contains('split') ? document.body : $('stage')).append(f); // under the site the video area is hidden
   setTimeout(() => f.remove(), 2700);
 }
 
