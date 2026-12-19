@@ -42,8 +42,9 @@
   #empty b { color: var(--text); font-size: 17px; }
   #stage.empty #empty { display: flex; }
   #empty button { margin: 6px 0 2px; }
-  #picker { position: fixed; inset: 0; z-index: 10; background: #000b; display: flex; align-items: flex-end; justify-content: center; }
-  #picker[hidden] { display: none; }
+  body.lobby .room-only, body.room .lobby-only { display: none !important; }
+  .overlay { position: fixed; inset: 0; z-index: 10; background: #000b; display: flex; align-items: flex-end; justify-content: center; }
+  .overlay[hidden] { display: none; }
   .sheet { background: var(--surface); width: 100%; max-width: 560px; max-height: 88dvh; overflow-y: auto; border-radius: 20px 20px 0 0; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
   .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
   .sheet-head b { font-size: 20px; }
@@ -61,9 +62,58 @@
   #info:empty { display: none; }
   #join { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #000c; }
   #join button { font-size: 17px; padding: 14px 24px; }
-  #gate { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: var(--bg); text-align: center; }
+  #gate { position: absolute; inset: 0; z-index: 4; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--bg); text-align: center; }
   #gate p { margin: 0; color: var(--muted); }
-  #gate input { width: min(320px, 100%); }
+  #roomName { font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #toLobby, #roomMenu { min-height: 38px; width: 38px; padding: 0; flex: none; }
+  .row #suggest { width: 44px; padding: 0; flex: none; font-size: 20px; }
+  .row #open[hidden] { display: none; }
+  /* lobby */
+  #lobby { flex: 1; overflow-y: auto; padding: 4px 12px 24px; }
+  #lobby h3 { margin: 18px 0 8px; font-size: 16px; }
+  .lobby-top { display: flex; gap: 8px; }
+  .lobby-top input { flex: 1; min-width: 0; }
+  .rooms { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .rooms button { width: 100%; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; background: var(--surface); border-color: var(--line); color: var(--text); font-weight: 500; padding: 12px 14px; box-shadow: none; }
+  .rooms b { font-size: 16px; overflow-wrap: anywhere; }
+  .rooms .n { color: var(--muted); font-size: 14px; white-space: nowrap; }
+  .rooms small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  #pub:empty::before { content: "Сейчас открытых комнат нет. Создайте первую!"; color: var(--muted); }
+  .nick { display: flex; align-items: center; gap: 10px; margin-top: 24px; color: var(--muted); }
+  .nick input { flex: 1; min-width: 0; }
+  /* create and room sheets */
+  .sheet label { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 6px; }
+  .wide { width: 100%; }
+  .opt { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  .opt button { background: var(--bg); border-color: var(--line); color: var(--text); box-shadow: none; font-weight: 600; display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+  .opt button small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .opt button[aria-pressed="true"] { border-color: #9fd3ff; background: #1d2a48; }
+  .err { color: #ff8a80; min-height: 1em; margin: 8px 0 0; }
+  #people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  #people li { display: flex; align-items: center; gap: 8px; }
+  #people li span { flex: 1; overflow-wrap: anywhere; }
+  #people button, .reasons button { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+  .reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+  .danger { background: #b3261e !important; border-color: #b3261e !important; box-shadow: none !important; }
+  /* reactions fly over the video */
+  #reacts { display: flex; gap: 6px; padding: 6px 12px 0; overflow-x: auto; }
+  #reacts button { min-height: 36px; padding: 2px 10px; font-size: 18px; background: #ffffff0d; border-color: var(--line); box-shadow: none; }
+  .fly { position: absolute; bottom: 8px; font-size: 34px; pointer-events: none; z-index: 3; animation: fly 2.6s ease-out forwards; }
+  @keyframes fly { 0% { transform: translateY(0) scale(.5); opacity: 0; } 12% { opacity: 1; transform: translateY(-12px) scale(1.15); }
+    100% { transform: translate(var(--dx), -240px) scale(1); opacity: 0; } }
+  /* queue with votes */
+  #queueBox { border-bottom: 1px solid var(--line); padding: 8px 12px; }
+  .qhead { display: flex; align-items: center; gap: 8px; }
+  .qhead b { flex: 1; font-size: 14px; }
+  .qhead button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+  #queue { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; max-height: 24dvh; overflow-y: auto; }
+  #queue:empty::before { content: "Предложите видео кнопкой ＋ рядом со ссылкой, остальные голосуют 👍"; color: var(--muted); font-size: 13px; }
+  #queue li { display: flex; align-items: center; gap: 8px; background: #ffffff08; border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px; }
+  #queue li div { flex: 1; min-width: 0; }
+  #queue li b { display: block; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #queue li small { color: var(--muted); font-size: 12px; }
+  #queue button { min-height: 32px; padding: 2px 10px; font-size: 13px; background: #ffffff0d; border-color: var(--line); box-shadow: none; }
+  #queue button[aria-pressed="true"] { border-color: #9fd3ff; background: #1d2a48; }
   aside { width: 340px; display: flex; flex-direction: column; border-left: 1px solid var(--line); min-height: 0; }
   #log { flex: 1; overflow-y: auto; padding: 10px 12px; margin: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
   #log:empty::before { content: "Сообщений пока нет. Напишите что-нибудь"; color: var(--muted); margin: auto; text-align: center; }
@@ -105,7 +155,10 @@
   #log b { color: var(--ice); }
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.97); } }
   #chat { border-top-color: var(--line); background: #0f1115b3; backdrop-filter: blur(8px); }
-  #picker { background: #02040acc; backdrop-filter: blur(4px); }
+  .overlay { background: #02040acc; backdrop-filter: blur(4px); }
+  #lobby { position: relative; z-index: 1; }
+  .rooms button { background: #161c2bcc; backdrop-filter: blur(6px); animation: pop .3s ease-out backwards; }
+  .rooms li:nth-child(2) button { animation-delay: .04s; } .rooms li:nth-child(3) button { animation-delay: .08s; }
   .sheet { background: linear-gradient(180deg, #1a2540, #121826 40%); border: 1px solid var(--line); border-bottom: 0; animation: up .28s cubic-bezier(.2,.8,.2,1); }
   @keyframes up { from { transform: translateY(40%); opacity: 0; } }
   .sheet-head b::after { content: " ❄"; color: var(--ice); }
@@ -136,18 +189,33 @@
 <header>
   <div class="garland" aria-hidden="true"></div>
   <div class="bar">
-    <span class="brand">Вместе<i aria-hidden="true">❄</i></span>
-    <span id="viewers" title="Сколько человек в комнате"></span>
+    <button id="toLobby" class="ghost room-only" aria-label="К списку комнат">←</button>
+    <span class="brand lobby-only">Вместе<i aria-hidden="true">❄</i></span>
+    <span id="roomName" class="room-only"></span>
+    <span id="viewers" class="room-only" title="Сколько человек в комнате"></span>
+    <span class="lobby-only" style="flex: 1"></span>
     <button id="install" class="ghost" hidden>Установить</button>
-    <button id="share" class="ghost">Пригласить</button>
+    <button id="roomMenu" class="ghost room-only" aria-label="Участники и настройки комнаты">⋯</button>
+    <button id="share" class="ghost room-only">Пригласить</button>
   </div>
-  <div class="row">
+  <div class="row room-only">
     <button id="pick" class="ghost" aria-label="Сервисы и история">▦</button>
     <input id="url" type="url" inputmode="url" placeholder="Ссылка на видео" aria-label="Ссылка на страницу с видео">
     <button id="open">Открыть</button>
+    <button id="suggest" class="ghost" aria-label="Предложить в очередь">＋</button>
   </div>
 </header>
-<main>
+<section id="lobby" class="lobby-only">
+  <div class="lobby-top">
+    <input id="search" type="search" placeholder="Поиск комнат и фильмов" aria-label="Поиск комнат и фильмов">
+    <button id="newRoom">＋ Создать</button>
+  </div>
+  <div id="mineBox" hidden><h3>Мои комнаты</h3><ul id="mine" class="rooms"></ul></div>
+  <h3>Открытые комнаты</h3>
+  <ul id="pub" class="rooms"></ul>
+  <div class="nick"><span>Ваше имя</span><input id="nick" maxlength="30" aria-label="Ваше имя"></div>
+</section>
+<main class="room-only">
   <div id="left">
     <section id="stage" class="empty">
       <!-- transparent poster: Android WebView otherwise draws a grey placeholder -->
@@ -156,16 +224,14 @@
       <div id="sitePanel"><span>Смотрим на сайте</span><b id="siteHost"></b><button id="siteOpen">Открыть сайт</button><small id="siteHint"></small></div>
       <div id="empty"><b>Что посмотрим в праздники?</b><button id="emptyPick">Выбрать сервис</button>или вставьте ссылку на видео сверху</div>
       <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
-      <form id="gate">
-        <p id="gateMsg"></p>
-        <input id="pw" type="password" placeholder="Пароль для создания комнаты" aria-label="Пароль для создания комнаты" autocomplete="current-password">
-        <button>Создать комнату</button>
-      </form>
+      <div id="gate"><p id="gateMsg"></p><button id="gateBack">К списку комнат</button></div>
     </section>
     <div id="info" role="status"></div>
     <button id="asSite" class="ghost" hidden>Смотреть прямо на сайте: каждый в своём плеере</button>
+    <div id="reacts" aria-label="Реакции"></div>
   </div>
   <aside>
+    <div id="queueBox"><div class="qhead"><b>Очередь</b><button id="qNext" class="ghost" hidden>Включить лидера ▶</button></div><ul id="queue"></ul></div>
     <ul id="log" aria-live="polite"></ul>
     <form id="chat">
       <input id="msg" placeholder="Сообщение" aria-label="Сообщение" autocomplete="off" enterkeyhint="send">
@@ -174,9 +240,9 @@
   </aside>
 </main>
 <!-- service picker and watch history -->
-<div id="picker" hidden>
+<div id="picker" class="overlay" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
-    <div class="sheet-head"><b id="pickTitle">Что смотрим?</b><button id="pickClose" class="ghost" aria-label="Закрыть">✕</button></div>
+    <div class="sheet-head"><b id="pickTitle">Что смотрим?</b><button class="ghost close" aria-label="Закрыть">✕</button></div>
     <div class="tiles">
       <a class="tile" target="_blank" rel="noopener" href="https://www.youtube.com/" style="--c:#e62117">YouTube<small>видео и Shorts</small></a>
       <a class="tile" target="_blank" rel="noopener" href="https://rutube.ru/" style="--c:#1a1a4b">Rutube<small>фильмы, шоу, блоги</small></a>
@@ -188,11 +254,48 @@
     <ul id="hist"></ul>
   </div>
 </div>
+<div id="creator" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="crTitle">
+    <div class="sheet-head"><b id="crTitle">Новая комната</b><button class="ghost close" aria-label="Закрыть">✕</button></div>
+    <label for="crName">Название</label>
+    <input id="crName" class="wide" maxlength="40" placeholder="Например: Кино с друзьями">
+    <label>Кто может зайти</label>
+    <div class="opt">
+      <button id="crPublic" aria-pressed="true">🌍 Открытая<small>видна всем в списке</small></button>
+      <button id="crPrivate" aria-pressed="false">🔒 Приватная<small>только по ссылке</small></button>
+    </div>
+    <button id="crGo" class="wide">Создать</button>
+    <p id="crErr" class="err" role="alert"></p>
+  </div>
+</div>
+<div id="roomSheet" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="rsTitle">
+    <div class="sheet-head"><b id="rsTitle">Комната</b><button class="ghost close" aria-label="Закрыть">✕</button></div>
+    <div id="ownerBox">
+      <label for="rsName">Название</label>
+      <div class="row"><input id="rsName" maxlength="40"><button id="rsSave" class="ghost">Сохранить</button></div>
+      <label>Кто может зайти</label>
+      <div class="opt"><button id="rsPublic">🌍 Открытая<small>видна всем в списке</small></button><button id="rsPrivate">🔒 Приватная<small>только по ссылке</small></button></div>
+      <label>Кто управляет видео</label>
+      <div class="opt"><button id="rsAll">🎛 Все<small>пауза и перемотка у каждого</small></button><button id="rsHost">👑 Только я<small>остальные предлагают в очередь</small></button></div>
+    </div>
+    <h3>Участники</h3>
+    <ul id="people"></ul>
+    <div id="guestBox"><h3>Пожаловаться на комнату</h3><div class="reasons" id="reasons"></div></div>
+    <button id="rsClose" class="danger wide" style="margin-top: 20px">Закрыть комнату для всех</button>
+  </div>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 let room = location.hash.slice(1);
-const name = localStorage.name || (localStorage.name = 'Гость ' + Math.floor(Math.random() * 1000));
+let name = localStorage.name || (localStorage.name = 'Гость ' + Math.floor(Math.random() * 1000));
+// This device's secret id: the server ties owner rights, votes and limits to it and shows others only its hash.
+const dev = localStorage.dev || (localStorage.dev = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+let me = { id: null, owner: false };
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
+// "Remote with the owner": then only the owner drives playback, unless the owner has left.
+const canControl = () => !st || me.owner || st.remote !== 'host' || !st.ownerHere;
 
 let st = null, stAt = 0;          // last room state and when it arrived
 let loadedV = 0, src = null, hls = null, joined = false;
@@ -229,7 +332,7 @@ function loadYT(id) {
       videoId: ytWant, playerVars: { playsinline: 1, rel: 0, origin: location.origin },
       events: {
         onReady: () => { ytReady = true; apply(); },
-        onStateChange: (e) => { if (e.data === 1 || e.data === 2) local(); },
+        onStateChange: (e) => { if (e.data === 1 || e.data === 2) local(); if (e.data === 0) ended(); },
       },
     });
   };
@@ -247,7 +350,7 @@ setInterval(() => {
 
 const expected = () => st.playing ? st.time + (performance.now() - stAt) / 1000 : st.time;
 const info = (t) => { $('info').textContent = t; };
-const post = (action, body) => fetch('/api/' + action, { method: 'POST', body: JSON.stringify({ room, ...body }) });
+const post = (action, body) => fetch('/api/' + action, { method: 'POST', body: JSON.stringify({ room, dev, name, ...body }) });
 
 function setSrc(url, isHls) {
   if (hls) { hls.destroy(); hls = null; }
@@ -301,17 +404,27 @@ function renderHist() {
     const b = document.createElement('button');
     let host = h.url; try { host = new URL(h.url).hostname.replace(/^(www|m)\./, ''); } catch {}
     b.append(h.title || h.url, Object.assign(document.createElement('small'), { textContent: `${host} · ${new Date(h.at).toLocaleDateString('ru')}` }));
-    b.onclick = () => { closePicker(); if (h.site) openAsSite(h.url); else { $('url').value = h.url; $('open').click(); } };
+    b.onclick = () => {
+      closePicker();
+      if (!canControl()) suggest(h.url, h.site);
+      else if (h.site) openAsSite(h.url);
+      else { $('url').value = h.url; $('open').click(); }
+    };
     const li = document.createElement('li'); li.append(b); return li;
   }));
 }
-// The picker is a history entry so the phone's Back button closes it.
-function openPicker() { renderHist(); $('picker').hidden = false; history.pushState({ picker: 1 }, ''); }
-function closePicker() { if (!$('picker').hidden) history.back(); }
-addEventListener('popstate', () => { $('picker').hidden = true; });
+// Bottom sheets are history entries, so the phone's Back button closes them.
+let sheet = null;
+function openSheet(o) { if (sheet) return; sheet = o; o.hidden = false; history.pushState({ sheet: 1 }, ''); }
+function closeSheet() { if (sheet) history.back(); }
+addEventListener('popstate', () => { if (sheet) { sheet.hidden = true; sheet = null; } });
+for (const o of document.querySelectorAll('.overlay')) {
+  o.onclick = (e) => { if (e.target === o) closeSheet(); };
+  for (const b of o.querySelectorAll('.close')) b.onclick = closeSheet;
+}
+function openPicker() { renderHist(); openSheet($('picker')); }
+const closePicker = closeSheet;
 $('pick').onclick = $('emptyPick').onclick = openPicker;
-$('pickClose').onclick = closePicker;
-$('picker').onclick = (e) => { if (e.target === $('picker')) closePicker(); };
 $('other').onclick = () => { closePicker(); $('url').focus(); };
 $('histClear').onclick = () => { localStorage.removeItem(HIST); renderHist(); };
 for (const a of document.querySelectorAll('a.tile')) a.addEventListener('click', () => {
@@ -340,25 +453,43 @@ function local() {
   if (!st || !st.video || !joined || !pReady()) return;
   const playing = !pPaused(), time = pTime();
   if (playing === st.playing && Math.abs(time - expected()) < 1.5) return;
+  if (!canControl()) { info('Видео управляет хозяин комнаты'); return apply(); } // put the player back
   st = { ...st, playing, time }; stAt = performance.now();
   post('state', { playing, time });
 }
 for (const e of ['play', 'pause', 'seeked']) video.addEventListener(e, local);
+// The end of a video starts the queue's winner; every viewer reports it once, the server counts the first.
+let endedV = 0;
+function ended() {
+  if (!st || !st.video || endedV === st.video.v) return;
+  endedV = st.video.v;
+  post('ended', { v: st.video.v });
+}
+video.addEventListener('ended', ended);
 
 $('joinBtn').onclick = () => { joined = true; apply(); };
 
 function connect() {
-const es = new EventSource('/events?room=' + room);
-// 404 closes the stream for good; network drops only reconnect.
-es.onerror = () => { if (es.readyState === EventSource.CLOSED) gate('Комната не найдена: её закрыли или ссылка устарела. Создайте новую.'); };
+const es = new EventSource(`/events?room=${room}&dev=${dev}&name=${encodeURIComponent(name)}`);
+// 404 or 403 closes the stream for good; network drops only reconnect.
+es.onerror = () => { if (es.readyState === EventSource.CLOSED) gate('Комната не найдена: её закрыли, ссылка устарела или вас из неё удалили.'); };
+es.addEventListener('me', (e) => { me = JSON.parse(e.data); });
+es.addEventListener('kicked', () => { es.close(); gate('Хозяин удалил вас из комнаты.'); });
+es.addEventListener('closed', () => { es.close(); gate('Хозяин закрыл комнату.'); });
 es.addEventListener('state', (e) => {
   st = JSON.parse(e.data); stAt = performance.now();
   $('viewers').textContent = st.viewers > 1 ? `👥 ${st.viewers}` : "👤 1";
+  $('roomName').textContent = st.name; document.title = st.name + ' · Вместе';
   $('stage').classList.toggle('empty', !st.video);
+  $('open').hidden = !canControl();
   if (st.video) info(st.video.title);
-  if (pendingShare) { pendingShare = false; $('open').click(); }
+  if (pendingShare) { pendingShare = false; shareIn($('url').value); }
+  renderQueue();
+  if (sheet === $('roomSheet')) renderRoomSheet();
   apply();
 });
+es.addEventListener('queue', (e) => { queue = JSON.parse(e.data); renderQueue(); });
+es.addEventListener('react', (e) => fly(JSON.parse(e.data).e));
 es.addEventListener('chat', (e) => {
   for (const m of JSON.parse(e.data)) {
     const li = document.createElement('li');
@@ -369,21 +500,132 @@ es.addEventListener('chat', (e) => {
 });
 }
 
-// Rooms are created with the server password; friends join by link without it.
-function gate(msg) { $('gate').style.display = 'flex'; $('gateMsg').textContent = msg; }
-async function create(pw) {
-  const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ password: pw }) }).catch(() => null);
-  if (!r) return gate('Нет связи с сервером');
-  if (r.status === 403) return gate(pw ? 'Неверный пароль' : 'Введите пароль, чтобы создать комнату');
-  if (!r.ok) return gate(await r.text());
-  localStorage.pw = pw;
-  room = (await r.json()).room;
-  history.replaceState(null, '', '#' + room);
-  $('gate').style.display = 'none';
-  connect();
+function gate(msg) {
+  $('gate').style.display = 'flex'; $('gateMsg').textContent = msg;
+  if (canSite()) Android.closeSite();
 }
-$('gate').onsubmit = (e) => { e.preventDefault(); create($('pw').value); };
-if (/^[a-z0-9]{4,16}$/i.test(room)) connect(); else create(localStorage.pw || '');
+$('gateBack').onclick = $('toLobby').onclick = () => { location.href = '/'; };
+
+// --- queue: suggestions sorted by votes; the winner plays next ---
+let queue = [];
+function renderQueue() {
+  $('qNext').hidden = !queue.length || !canControl();
+  $('queue').replaceChildren(...queue.map((q) => {
+    const li = document.createElement('li'), d = document.createElement('div');
+    d.append(el('b', q.title), el('small', `предложил ${q.by}`));
+    const up = el('button', `👍 ${q.votes.length}`);
+    up.setAttribute('aria-pressed', q.votes.includes(me.id));
+    up.setAttribute('aria-label', `Голосовать за «${q.title}», голосов: ${q.votes.length}`);
+    up.onclick = () => post('vote', { id: q.id });
+    li.append(d, up);
+    if (me.owner || q.author === me.id) {
+      const x = el('button', '✕');
+      x.setAttribute('aria-label', `Убрать «${q.title}» из очереди`);
+      x.onclick = () => post('drop', { id: q.id });
+      li.append(x);
+    }
+    return li;
+  }));
+}
+async function suggest(url, site) {
+  const r = await post('suggest', { url, site: !!site }).catch(() => null);
+  if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
+  $('url').value = ''; info('Добавлено в очередь, голосуйте 👍');
+}
+$('suggest').onclick = () => {
+  const url = $('url').value.trim();
+  if (!url) { $('url').focus(); return info('Вставьте ссылку и нажмите ＋, чтобы предложить видео в очередь'); }
+  suggest(url);
+};
+$('qNext').onclick = () => post('next', {});
+
+// --- reactions: emoji fly up over the video for everyone ---
+const EMOJI = ['😂', '🔥', '❤️', '😱', '👏', '❄️'];
+let reactAt = 0;
+$('reacts').append(...EMOJI.map((e) => {
+  const b = el('button', e);
+  b.setAttribute('aria-label', 'Реакция ' + e);
+  b.onclick = () => { if (Date.now() - reactAt > 300) { reactAt = Date.now(); post('react', { e }); } };
+  return b;
+}));
+function fly(e) {
+  const f = el('span', e, 'fly');
+  f.style.left = 8 + Math.random() * 80 + '%';
+  f.style.setProperty('--dx', Math.round(Math.random() * 80 - 40) + 'px');
+  $('stage').append(f);
+  setTimeout(() => f.remove(), 2700);
+}
+
+// --- room sheet: settings for the owner, people, reports ---
+const REASONS = ['Спам', 'Оскорбления', '18+', 'Авторские права', 'Другое'];
+const press = (b, on) => b.setAttribute('aria-pressed', on);
+function renderRoomSheet() {
+  $('rsTitle').textContent = st.name;
+  $('ownerBox').hidden = $('rsClose').hidden = !me.owner;
+  $('guestBox').hidden = me.owner;
+  press($('rsPublic'), st.public); press($('rsPrivate'), !st.public);
+  press($('rsAll'), st.remote !== 'host'); press($('rsHost'), st.remote === 'host');
+  $('people').replaceChildren(...st.people.map((p) => {
+    const li = el('li', '');
+    li.append(el('span', p.name + (p.id === st.owner ? ' 👑' : '') + (p.id === me.id ? ' (вы)' : '')));
+    if (me.owner && p.id !== me.id) {
+      const k = el('button', 'Выгнать', 'ghost');
+      k.onclick = () => { if (confirm(`Выгнать ${p.name}? Вернуться в комнату он не сможет.`)) post('kick', { id: p.id }); };
+      li.append(k);
+    }
+    return li;
+  }));
+}
+$('roomMenu').onclick = () => { if (!st) return; $('rsName').value = st.name; renderRoomSheet(); openSheet($('roomSheet')); };
+const settings = (b) => post('settings', b);
+$('rsSave').onclick = () => settings({ roomName: $('rsName').value });
+$('rsPublic').onclick = () => settings({ public: true });
+$('rsPrivate').onclick = () => settings({ public: false });
+$('rsAll').onclick = () => settings({ remote: 'all' });
+$('rsHost').onclick = () => settings({ remote: 'host' });
+$('rsClose').onclick = () => { if (confirm('Закрыть комнату? Все участники выйдут из неё.')) post('close', {}).then(() => { location.href = '/'; }); };
+$('reasons').append(...REASONS.map((reason) => {
+  const b = el('button', reason, 'ghost');
+  b.onclick = async () => { await post('report', { reason }); closeSheet(); info('Спасибо, жалоба отправлена'); };
+  return b;
+}));
+
+// --- lobby: open rooms, search, this device's rooms, name ---
+async function refreshLobby() {
+  const r = await fetch('/api/rooms', { method: 'POST', body: JSON.stringify({ dev, q: $('search').value }) }).catch(() => null);
+  if (!r || !r.ok) return;
+  const d = await r.json();
+  $('mineBox').hidden = !d.mine.length;
+  $('mine').replaceChildren(...d.mine.map(card));
+  $('pub').replaceChildren(...d.public.map(card));
+}
+function card(c) {
+  const b = document.createElement('button'), li = document.createElement('li');
+  b.append(el('b', c.name), el('span', `👥 ${c.viewers}`, 'n'),
+    el('small', (c.title ? '▶ ' + c.title : 'Пока ничего не смотрят') + (c.remote === 'host' ? ' · 👑 пульт у хозяина' : '') + (c.public ? '' : ' · 🔒 приватная')));
+  b.onclick = () => { location.href = '/#' + c.room; };
+  li.append(b);
+  return li;
+}
+let searchT;
+$('search').oninput = () => { clearTimeout(searchT); searchT = setTimeout(refreshLobby, 300); };
+$('nick').onchange = () => { const v = $('nick').value.trim().slice(0, 30); if (v) name = localStorage.name = v; $('nick').value = name; };
+let crPublic = true;
+$('crPublic').onclick = () => { crPublic = true; press($('crPublic'), true); press($('crPrivate'), false); };
+$('crPrivate').onclick = () => { crPublic = false; press($('crPublic'), false); press($('crPrivate'), true); };
+$('newRoom').onclick = () => { $('crErr').textContent = ''; openSheet($('creator')); };
+async function createRoom(roomName, isPublic) {
+  const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ dev, name: roomName, public: isPublic }) }).catch(() => null);
+  if (!r || !r.ok) return $('crErr').textContent = r ? await r.text() : 'Нет связи с сервером';
+  sheet = null; // the new page replaces this one; no Back step to undo
+  location.href = '/#' + (await r.json()).room;
+}
+$('crGo').onclick = () => createRoom($('crName').value.trim() || `Комната: ${name}`, crPublic);
+
+const inRoom = /^[a-z0-9]{4,16}$/i.test(room);
+document.body.classList.add(inRoom ? 'room' : 'lobby');
+if (inRoom) connect();
+else { $('nick').value = name; refreshLobby(); setInterval(refreshLobby, 8000); }
 addEventListener('hashchange', () => location.reload()); // an invite link opened in the same tab
 
 // Android Chrome offers installation; show our own button for it.
@@ -394,6 +636,7 @@ $('install').onclick = () => { installEvt.prompt(); $('install').hidden = true; 
 $('open').onclick = async () => {
   const url = $('url').value.trim();
   if (!url) return;
+  if (!canControl()) return suggest(url);
   $('open').disabled = true; $('asSite').hidden = true; info('Ищу видео на странице…');
   const r = await post('load', { url }).catch(() => null);
   $('open').disabled = false;
@@ -411,10 +654,18 @@ async function openAsSite(url) {
   if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
   joined = true; $('url').value = '';
 }
-$('siteOpen').onclick = () => canSite() ? Android.openSite(st.video.site) : open(st.video.site, '_blank', 'noopener');
+$('siteOpen').onclick = () => canSite() ? Android.openSite(st.video.site) : window.open(st.video.site, '_blank', 'noopener');
 // The Android app hands over links shared from YouTube and other apps; they wait until the room is connected.
+// From the lobby a private room is made for them first.
 let pendingShare = false;
-window.shareIn = (link) => { $('url').value = link; if (st) $('open').click(); else pendingShare = true; };
+window.shareIn = (link) => {
+  if (!inRoom) { sessionStorage.share = link; return createRoom(`Комната: ${name}`, false); }
+  $('url').value = link;
+  if (!st) pendingShare = true;
+  else if (canControl()) $('open').click();
+  else suggest(link);
+};
+if (inRoom && sessionStorage.share) { $('url').value = sessionStorage.share; sessionStorage.removeItem('share'); pendingShare = true; }
 $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('open').click(); });
 
 $('share').onclick = async () => {
