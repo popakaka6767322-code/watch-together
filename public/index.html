@@ -210,7 +210,7 @@
     <input id="search" type="search" placeholder="Поиск комнат и фильмов" aria-label="Поиск комнат и фильмов">
     <button id="newRoom">＋ Создать</button>
   </div>
-  <div id="mineBox" hidden><h3>Мои комнаты</h3><ul id="mine" class="rooms"></ul></div>
+  <div id="mineBox" hidden><h3>Моя комната</h3><ul id="mine" class="rooms"></ul></div>
   <h3>Открытые комнаты</h3>
   <ul id="pub" class="rooms"></ul>
   <div class="nick"><span>Ваше имя</span><input id="nick" maxlength="30" aria-label="Ваше имя"></div>
@@ -616,6 +616,11 @@ $('crPrivate').onclick = () => { crPublic = false; press($('crPublic'), false); 
 $('newRoom').onclick = () => { $('crErr').textContent = ''; openSheet($('creator')); };
 async function createRoom(roomName, isPublic) {
   const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ dev, name: roomName, public: isPublic }) }).catch(() => null);
+  if (r && r.status === 409) { // this device already has a room
+    const d = await r.json();
+    if (sessionStorage.share) return location.href = '/#' + d.room; // a shared link goes into it
+    return $('crErr').textContent = d.error;
+  }
   if (!r || !r.ok) return $('crErr').textContent = r ? await r.text() : 'Нет связи с сервером';
   sheet = null; // the new page replaces this one; no Back step to undo
   location.href = '/#' + (await r.json()).room;

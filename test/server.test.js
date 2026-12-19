@@ -1,3 +1,4 @@
+process.env.EMPTY_MS = '100';
 const test = require('node:test');
 const assert = require('node:assert');
 const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor } = require('../server');
@@ -51,18 +52,25 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
 
   assert.strictEqual((await call('create', {})).status, 400); // no device id
   const room = await make(devs.A, { name: 'Кино   вечер', public: true });
-  const priv = await make(devs.A, { name: 'тайная', public: false });
-  await make(devs.A, {});
-  assert.strictEqual((await call('create', { dev: devs.A })).status, 429); // three per device
+  const again = await call('create', { dev: devs.A });
+  assert.strictEqual(again.status, 409); // one room per device, and the answer names it
+  assert.strictEqual((await again.json()).room, room);
+  const priv = await make(devs.D, { name: 'тайная', public: false });
 
   const a = await join(room, 'A');
   await a.until(/"owner":true/);
-  await join(priv, 'A');
+  const d = await join(priv, 'D');
   let lobby = await (await call('rooms', { dev: devs.A })).json();
   assert.deepStrictEqual(lobby.public.map((x) => x.name), ['Кино вечер']); // private and empty rooms are not listed
-  assert.strictEqual(lobby.mine.length, 3);
+  assert.strictEqual(lobby.mine.length, 1);
   assert.strictEqual((await (await call('rooms', { q: 'КИНО' })).json()).public.length, 1);
   assert.strictEqual((await (await call('rooms', { q: 'футбол' })).json()).public.length, 0);
+
+  // an empty room is deleted after a short wait, which frees its owner's slot
+  d.close();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.strictEqual((await join(priv, 'D')).status, 404);
+  assert.strictEqual((await call('create', { dev: devs.D })).status, 200);
 
   const b = await join(room, 'B');
   await b.until(/"viewers":2/);

@@ -161,7 +161,10 @@ async function youtube(id) {
 // --- rooms: anyone may create a few; public ones are listed in the lobby ---
 // A device is a random id kept in the browser (localStorage.dev); it is never shown to others,
 // only its hash (pid). Owner rights, votes, kicks and limits hang on it.
-const MAX_ROOMS = 50, MAX_PER_DEVICE = 3, MAX_PER_IP = 10, REPORTS_TO_HIDE = 3;
+const MAX_ROOMS = 50, MAX_PER_IP = 10, REPORTS_TO_HIDE = 3;
+// An empty room waits this long before it is deleted: a reload, a dropped network or a phone
+// switching apps must not kill it.
+const EMPTY_MS = Number(process.env.EMPTY_MS) || 120e3;
 const EMOJI = ['😂', '🔥', '❤️', '😱', '👏', '❄️'];
 const REASONS = ['Спам', 'Оскорбления', '18+', 'Авторские права', 'Другое'];
 const pidOf = (dev) => crypto.createHash('sha256').update('wt:' + dev).digest('hex').slice(0, 10);
@@ -173,7 +176,7 @@ const SWEAR = /(?<![а-яёa-z])(?:(?:на|по|ни|о|от|за|до|вы|у|�
 const censor = (s) => s.replace(SWEAR, (w) => w[0] + '*'.repeat(w.length - 1));
 const clean = (s, n) => censor(String(s || '').replace(/\s+/g, ' ').trim().slice(0, n));
 
-const reap = (id) => setTimeout(() => { const r = rooms.get(id); if (r && !r.clients.size) rooms.delete(id); }, 3600e3).unref();
+const reap = (id) => setTimeout(() => { const r = rooms.get(id); if (r && !r.clients.size) rooms.delete(id); }, EMPTY_MS).unref();
 const json = (res, data) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 const fail = (code, msg) => Object.assign(new Error(msg), { code });
 
@@ -181,7 +184,11 @@ function create(body, ip, res) {
   const dev = devOf(body);
   if (!dev) return send(res, 400, 'Обновите страницу');
   const all = [...rooms.values()];
-  if (all.filter((r) => r.owner === dev).length >= MAX_PER_DEVICE) return send(res, 429, `Можно держать не больше ${MAX_PER_DEVICE} комнат. Закройте старую в «Моих комнатах».`);
+  const [mineId, mine] = [...rooms].find(([, r]) => r.owner === dev) || [];
+  if (mine) { // one room per device; the client may go there instead
+    res.writeHead(409, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ room: mineId, error: `У вас уже есть комната «${mine.name}». Зайдите в неё или закройте её через «⋯», чтобы создать новую.` }));
+  }
   if (rooms.size >= MAX_ROOMS || all.filter((r) => r.ip === ip).length >= MAX_PER_IP) return send(res, 429, 'Сервер переполнен, попробуйте позже');
   const id = crypto.randomBytes(6).toString('hex');
   rooms.set(id, {
