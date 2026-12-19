@@ -23,3 +23,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // lets the built-in browser reach videos inside other sites' frames ("any site" mode)
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

@@ -33,6 +33,11 @@
   #yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: none; }
   #stage.yt #yt { display: block; }
   #stage.yt video { display: none; }
+  #sitePanel { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--muted); }
+  #sitePanel b { color: var(--text); font-size: 17px; overflow-wrap: anywhere; }
+  #stage.site #sitePanel { display: flex; }
+  #stage.site video { visibility: hidden; }
+  #asSite { margin: 0 12px 8px; }
   #empty { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--muted); }
   #empty b { color: var(--text); font-size: 17px; }
   #stage.empty #empty { display: flex; }
@@ -148,6 +153,7 @@
       <!-- transparent poster: Android WebView otherwise draws a grey placeholder -->
       <video id="video" controls playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
       <div id="yt"></div>
+      <div id="sitePanel"><span>Смотрим на сайте</span><b id="siteHost"></b><button id="siteOpen">Открыть сайт</button><small id="siteHint"></small></div>
       <div id="empty"><b>Что посмотрим в праздники?</b><button id="emptyPick">Выбрать сервис</button>или вставьте ссылку на видео сверху</div>
       <div id="join"><button id="joinBtn">▶ Присоединиться к просмотру</button></div>
       <form id="gate">
@@ -157,6 +163,7 @@
       </form>
     </section>
     <div id="info" role="status"></div>
+    <button id="asSite" class="ghost" hidden>Смотреть прямо на сайте: каждый в своём плеере</button>
   </div>
   <aside>
     <ul id="log" aria-live="polite"></ul>
@@ -193,12 +200,25 @@ let loadedV = 0, src = null, hls = null, joined = false;
 // YouTube plays in its own embedded player; these helpers let the sync code drive either one.
 let yt = null, ytReady = false, ytWant = null;
 const isYT = () => !!(st && st.video && st.video.youtube);
-const pReady = () => isYT() ? ytReady : video.readyState >= 1;
-const pTime = () => isYT() ? yt.getCurrentTime() : video.currentTime;
-const pPaused = () => isYT() ? ![1, 3].includes(yt.getPlayerState()) : video.paused; // 1 playing, 3 buffering
-const pSeek = (t) => isYT() ? yt.seekTo(t, true) : (video.currentTime = t);
-const pPlay = () => isYT() ? (yt.playVideo(), Promise.resolve()) : video.play();
-const pPause = () => isYT() ? yt.pauseVideo() : video.pause();
+// "Any site": the video plays in the app's built-in browser; it reports its state (siteIn) and takes commands.
+const isSite = () => !!(st && st.video && st.video.site);
+const canSite = () => !!(window.Android && Android.openSite);
+let siteStat = null; // last report from the site's player, with the time it came
+const siteT = () => siteStat.t + (siteStat.paused ? 0 : (performance.now() - siteStat.at) / 1000);
+function siteCmd(c, paused) { // send a command and assume it worked until the next report
+  Android.siteCmd(JSON.stringify(c));
+  siteStat = { ...siteStat, t: 'seek' in c ? c.seek : siteT(), paused: paused ?? siteStat.paused, at: performance.now() };
+}
+window.siteIn = (s) => {
+  siteStat = { ...s, at: performance.now() };
+  if (s.ev === 'status') apply(); else local();
+};
+const pReady = () => isSite() ? !!siteStat && performance.now() - siteStat.at < 5000 : isYT() ? ytReady : video.readyState >= 1;
+const pTime = () => isSite() ? siteT() : isYT() ? yt.getCurrentTime() : video.currentTime;
+const pPaused = () => isSite() ? siteStat.paused : isYT() ? ![1, 3].includes(yt.getPlayerState()) : video.paused; // YT: 1 playing, 3 buffering
+const pSeek = (t) => isSite() ? siteCmd({ seek: t }) : isYT() ? yt.seekTo(t, true) : (video.currentTime = t);
+const pPlay = () => isSite() ? (siteCmd({ play: 1 }, false), Promise.resolve()) : isYT() ? (yt.playVideo(), Promise.resolve()) : video.play();
+const pPause = () => isSite() ? siteCmd({ pause: 1 }, true) : isYT() ? yt.pauseVideo() : video.pause();
 
 function loadYT(id) {
   if (ytReady) return yt.cueVideoById(id);
@@ -240,7 +260,7 @@ function setSrc(url, isHls) {
 }
 // Direct link first (no load on our server); if the site refuses, go through the proxy.
 function fallback() {
-  if (isYT() || !video.getAttribute('src') && !hls) return;
+  if (isYT() || isSite() || !video.getAttribute('src') && !hls) return;
   if (src === 'direct') { src = 'proxy'; setSrc(st.video.proxied, st.video.hls); }
   else info('Это видео не воспроизводится в браузере.');
 }
@@ -249,14 +269,22 @@ video.addEventListener('error', fallback);
 function load(v) {
   loadedV = v.v; src = 'direct';
   $('stage').classList.toggle('yt', !!v.youtube);
-  if (v.youtube) {
+  $('stage').classList.toggle('site', !!v.site);
+  if (!v.site && canSite()) Android.closeSite();
+  if (v.youtube || v.site) {
     if (hls) { hls.destroy(); hls = null; }
     video.removeAttribute('src'); video.load();
-    loadYT(v.youtube);
-  } else {
-    if (ytReady) yt.stopVideo();
-    setSrc(v.direct, v.hls);
   }
+  if (!v.youtube && ytReady) yt.stopVideo();
+  if (v.youtube) loadYT(v.youtube);
+  else if (v.site) {
+    siteStat = null;
+    $('siteHost').textContent = v.title;
+    $('siteOpen').textContent = canSite() ? 'Открыть сайт' : 'Открыть сайт в новой вкладке';
+    $('siteHint').textContent = canSite() ? 'Каждый смотрит в своём плеере, пауза и перемотка общие'
+      : 'Синхронизация на сайтах работает в приложении «Вместе» для Android';
+    if (canSite()) { joined = true; Android.openSite(v.site); }
+  } else setSrc(v.direct, v.hls);
   info(v.title);
   remember(v);
 }
@@ -266,14 +294,14 @@ const HIST = 'history';
 const histGet = () => { try { return JSON.parse(localStorage[HIST] || '[]'); } catch { return []; } };
 function remember(v) {
   if (!v.page) return;
-  localStorage[HIST] = JSON.stringify([{ url: v.page, title: v.title, at: Date.now() }, ...histGet().filter((h) => h.url !== v.page)].slice(0, 30));
+  localStorage[HIST] = JSON.stringify([{ url: v.page, title: v.title, at: Date.now(), site: !!v.site }, ...histGet().filter((h) => h.url !== v.page)].slice(0, 30));
 }
 function renderHist() {
   $('hist').replaceChildren(...histGet().map((h) => {
     const b = document.createElement('button');
     let host = h.url; try { host = new URL(h.url).hostname.replace(/^(www|m)\./, ''); } catch {}
     b.append(h.title || h.url, Object.assign(document.createElement('small'), { textContent: `${host} · ${new Date(h.at).toLocaleDateString('ru')}` }));
-    b.onclick = () => { closePicker(); $('url').value = h.url; $('open').click(); };
+    b.onclick = () => { closePicker(); if (h.site) openAsSite(h.url); else { $('url').value = h.url; $('open').click(); } };
     const li = document.createElement('li'); li.append(b); return li;
   }));
 }
@@ -297,7 +325,7 @@ for (const a of document.querySelectorAll('a.tile')) a.addEventListener('click',
 function apply() {
   if (!st || !st.video) return;
   if (st.video.v !== loadedV) load(st.video);
-  $('join').style.display = joined ? 'none' : 'flex';
+  $('join').style.display = joined || isSite() ? 'none' : 'flex'; // a site plays in the app's own browser
   if (!joined || !pReady()) return;
   const t = expected();
   if (Math.abs(pTime() - t) > 1) pSeek(t);
@@ -366,12 +394,24 @@ $('install').onclick = () => { installEvt.prompt(); $('install').hidden = true; 
 $('open').onclick = async () => {
   const url = $('url').value.trim();
   if (!url) return;
-  $('open').disabled = true; info('Ищу видео на странице…');
+  $('open').disabled = true; $('asSite').hidden = true; info('Ищу видео на странице…');
   const r = await post('load', { url }).catch(() => null);
   $('open').disabled = false;
-  if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
+  if (!r || !r.ok) {
+    info(r ? await r.text() : 'Нет связи с сервером');
+    // the server could not take the video out of the page: watch it on the page itself, in sync
+    if (r && r.status === 422 && canSite()) { $('asSite').hidden = false; $('asSite').onclick = () => openAsSite(url); }
+    return;
+  }
   joined = true; $('url').value = '';
 };
+async function openAsSite(url) {
+  $('asSite').hidden = true;
+  const r = await post('load', { url, site: true }).catch(() => null);
+  if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
+  joined = true; $('url').value = '';
+}
+$('siteOpen').onclick = () => canSite() ? Android.openSite(st.video.site) : open(st.video.site, '_blank', 'noopener');
 // The Android app hands over links shared from YouTube and other apps; they wait until the room is connected.
 let pendingShare = false;
 window.shareIn = (link) => { $('url').value = link; if (st) $('open').click(); else pendingShare = true; };

@@ -201,7 +201,12 @@ async function api(action, body, res) {
   if (action === 'load') {
     let video;
     const url = String(body.url || '').trim(), yt = youtubeId(url);
-    try { video = yt ? await youtube(yt) : await resolve(await checkUrl(url)); } catch (e) { return send(res, 422, e.message); }
+    if (body.site) { // "any site" mode: everyone opens the page in the app; the server only keeps the room in sync
+      let host;
+      try { host = new URL(url).hostname; } catch {}
+      if (!host || !/^https?:/i.test(url) || url.length > 2000) return send(res, 400, 'Нужна ссылка на страницу, начиная с https://');
+      video = { site: url, page: url, title: host };
+    } else try { video = yt ? await youtube(yt) : await resolve(await checkUrl(url)); } catch (e) { return send(res, 422, e.message); }
     Object.assign(r, { video: { ...video, v: ++r.v }, playing: false, time: 0, at: Date.now() });
   } else if (action === 'state') {
     const time = Number(body.time);

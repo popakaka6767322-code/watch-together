@@ -15,7 +15,18 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import java.io.InputStream;
+import java.util.Collections;
+import java.util.Scanner;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
@@ -29,6 +40,13 @@ public class MainActivity extends Activity {
     private WebChromeClient chrome; // WebView.getWebChromeClient() needs Android 8+
     private String shared;  // video link from another app's "Share", waiting for the page
     private boolean loaded; // the page has finished loading and can take it
+    // "any site" mode: a second browser for the film's site; the room page drives its video
+    private WebView site;
+    private View siteBox;
+    private TextView siteTitle;
+    private String siteUrl;
+    private JavaScriptReplyProxy target; // the frame with the longest video
+    private double targetDur;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -97,6 +115,7 @@ public class MainActivity extends Activity {
                 return WindowInsets.CONSUMED;
             });
         }
+        buildSite(root);
         setContentView(root);
         if (saved == null) takeShared(getIntent()); // started from another app's "Share"
         if (getIntent().getData() != null) web.loadUrl(getIntent().getDataString()); // opened from an invite link
@@ -125,6 +144,84 @@ public class MainActivity extends Activity {
         shared = null;
     }
 
+    private void buildSite(FrameLayout root) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(0xFF0F1115);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        Button back = new Button(this);
+        back.setText("◀ Комната");
+        back.setOnClickListener(v -> showSite(false));
+        siteTitle = new TextView(this);
+        siteTitle.setTextColor(0xFFE9ECF1);
+        siteTitle.setSingleLine(true);
+        siteTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        siteTitle.setPadding(24, 0, 24, 0);
+        bar.addView(back);
+        bar.addView(siteTitle, new LinearLayout.LayoutParams(0, -2, 1));
+
+        site = new WebView(this);
+        WebSettings s = site.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false); // the room starts playback for everyone
+        site.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String scheme = request.getUrl().getScheme();
+                return !"http".equals(scheme) && !"https".equals(scheme); // no jumps into other apps or stores
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                target = null; // frames of the previous page are gone
+                targetDur = 0;
+            }
+        });
+        site.setWebChromeClient(chrome); // fullscreen video works the same as in the room
+        box.addView(bar);
+        box.addView(site, new LinearLayout.LayoutParams(-1, 0, 1));
+        box.setVisibility(View.GONE);
+        root.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        siteBox = box;
+
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        Set<String> anyOrigin = Collections.singleton("*"); // films play in frames of other sites
+        WebViewCompat.addWebMessageListener(site, "wtSync", anyOrigin,
+                (view, message, origin, isMainFrame, reply) -> fromSite(message.getData(), reply));
+        try (InputStream in = getAssets().open("sync.js"); Scanner sc = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+            WebViewCompat.addDocumentStartJavaScript(site, sc.next(), anyOrigin);
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    // A report from a frame of the film's site. The site is not trusted: only clean numbers reach the room page.
+    private void fromSite(String data, JavaScriptReplyProxy reply) {
+        if (data == null) return;
+        try {
+            JSONObject m = new JSONObject(data);
+            double t = m.getDouble("t"), dur = m.optDouble("dur", 0);
+            if (!Double.isFinite(t) || !Double.isFinite(dur)) return;
+            if (reply != target && target != null && dur <= targetDur) return; // a shorter video: an ad
+            target = reply;
+            targetDur = dur;
+            String ev = m.optString("ev");
+            JSONObject out = new JSONObject()
+                    .put("ev", ev.equals("play") || ev.equals("pause") || ev.equals("seeked") ? ev : "status")
+                    .put("t", t).put("paused", m.optBoolean("paused", true)).put("dur", dur);
+            web.evaluateJavascript("window.siteIn && siteIn(" + out + ")", null);
+        } catch (org.json.JSONException ignored) {
+            // not our message
+        }
+    }
+
+    private void showSite(boolean show) {
+        siteBox.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
@@ -134,7 +231,10 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (fullscreen != null) chrome.onHideCustomView();
-        else if (web.canGoBack()) web.goBack();
+        else if (siteBox.getVisibility() == View.VISIBLE) {
+            if (site.canGoBack()) site.goBack();
+            else showSite(false);
+        } else if (web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 
@@ -144,6 +244,34 @@ public class MainActivity extends Activity {
         public void share(String url) {
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url);
             runOnUiThread(() -> startActivity(Intent.createChooser(send, "Пригласить")));
+        }
+
+        @JavascriptInterface
+        public void openSite(String url) {
+            runOnUiThread(() -> {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
+                    Toast.makeText(MainActivity.this, "Обновите «Android System WebView» в Google Play, иначе сайт не будет синхронизироваться", Toast.LENGTH_LONG).show();
+                if (!url.equals(siteUrl)) {
+                    siteUrl = url;
+                    site.loadUrl(url);
+                    siteTitle.setText(Uri.parse(url).getHost());
+                }
+                showSite(true);
+            });
+        }
+
+        @JavascriptInterface
+        public void closeSite() {
+            runOnUiThread(() -> {
+                showSite(false);
+                if (siteUrl != null) site.loadUrl("about:blank");
+                siteUrl = null;
+            });
+        }
+
+        @JavascriptInterface
+        public void siteCmd(String json) { // play / pause / seek from the room
+            runOnUiThread(() -> { if (target != null) target.postMessage(json); });
         }
     }
 }

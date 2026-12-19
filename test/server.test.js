@@ -43,6 +43,9 @@ test('rooms need the password to create, and state and chat reach every viewer',
   await until(/event: state/);
   const post = (a, b) => fetch(`${base}/api/${a}`, { method: 'POST', body: JSON.stringify({ room, ...b }) });
   assert.strictEqual((await post('state', { playing: true, time: 42 })).status, 204);
+  assert.strictEqual((await post('load', { url: 'javascript:alert(1)', site: true })).status, 400);
+  assert.strictEqual((await post('load', { url: 'https://films.example/watch/1', site: true })).status, 204);
+  await until(/"site":"https:\/\/films.example\/watch\/1"[^}]*"title":"films.example"/);
   await until(/"playing":true,"time":4\d/);
   assert.strictEqual((await post('chat', { name: 'A', text: 'привет' })).status, 204);
   await until(/привет/);
