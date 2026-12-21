@@ -46,6 +46,17 @@
     }
     scrollTo(0, 0);
   };
+  // The player: the biggest box around the video that is still about the video's size (its buttons included).
+  const playerBox = (v) => {
+    const r = v.getBoundingClientRect(), area = r.width * r.height;
+    let box = v;
+    for (let n = v.parentElement; area > 0 && n && n !== document.body; n = n.parentElement) {
+      const q = n.getBoundingClientRect();
+      if (q.width * q.height > area * 1.6) break;
+      box = n;
+    }
+    return box;
+  };
   const up = (on, key) => { if (window.parent !== window) window.parent.postMessage({ wtFit: on, key }, '*'); };
   addEventListener('message', (e) => {
     const d = e.data;
@@ -65,11 +76,13 @@
     if (c.play) v.play().catch(() => {});
     if (c.pause) v.pause();
     if (typeof c.fit === 'boolean') {
-      if (window.parent !== window) return up(c.fit, c.key);
-      // the video is in the page itself: stretch it, and give it its own controls since the site's are covered
-      if (c.fit && !v.hasAttribute('data-wt-fit')) v.wtControls = v.controls;
-      fit(v, c.fit);
-      v.controls = c.fit || !!v.wtControls;
+      // in the video's own page keep only the player (video plus its buttons), e.g. without the dubbing picker,
+      // then ask the pages around it to stretch this frame
+      const box = playerBox(v);
+      if (box === v && c.fit && !v.hasAttribute('data-wt-fit')) v.wtControls = v.controls;
+      fit(box, c.fit);
+      if (box === v) v.controls = c.fit || !!v.wtControls; // nothing around the bare video: give it its own buttons
+      up(c.fit, c.key);
     }
   };
 })();
