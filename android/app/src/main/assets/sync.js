@@ -26,7 +26,8 @@
     if (document.getElementById('wt-fit')) return;
     const st = document.createElement('style');
     st.id = 'wt-fit';
-    st.textContent = '[data-wt-fit-hide]{display:none!important}'
+    // a dropdown laid over the player (the dubbing picker) is the site's, not the player's: it waits for "Сайт"
+    st.textContent = '[data-wt-fit-hide],[data-wt-fit] select{display:none!important}'
       + '[data-wt-fit-path],html[data-wt-fit-root]>body{position:static!important;transform:none!important;filter:none!important;perspective:none!important;'
       + 'contain:none!important;will-change:auto!important;z-index:auto!important;overflow:visible!important}'
       + 'html[data-wt-fit-root],html[data-wt-fit-root]>body{overflow:hidden!important;background:#000!important;margin:0!important}'
