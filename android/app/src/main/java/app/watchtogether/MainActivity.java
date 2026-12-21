@@ -45,7 +45,11 @@ public class MainActivity extends Activity {
     private View siteBox;
     private TextView siteTitle;
     private String siteUrl;
-    private Button chatToggle;
+    private Button chatToggle, fitToggle;
+    private View siteBar;
+    private boolean fit, fitTried;  // "video only": the site's player fills the top of the screen
+    private double aspect = 16 / 9.0; // of the film, so the top part fits it without black bars
+    private final String fitKey = java.util.UUID.randomUUID().toString(); // proves the stretch request comes from the app
     private boolean chatSmall; // the room under the site is folded to reactions and the message field
     private JavaScriptReplyProxy target; // the frame with the longest video
     private double targetDur;
@@ -163,11 +167,15 @@ public class MainActivity extends Activity {
         siteTitle.setSingleLine(true);
         siteTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         siteTitle.setPadding(24, 0, 24, 0);
+        fitToggle = new Button(this);
+        fitToggle.setOnClickListener(v -> setFit(!fit));
         chatToggle = new Button(this);
         chatToggle.setOnClickListener(v -> { chatSmall = !chatSmall; showSite(true); });
         bar.addView(back);
         bar.addView(siteTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(fitToggle);
         bar.addView(chatToggle);
+        siteBar = bar;
 
         site = new WebView(this);
         WebSettings s = site.getSettings();
@@ -185,6 +193,8 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 target = null; // frames of the previous page are gone
                 targetDur = 0;
+                fit = fitTried = false;
+                if (siteBox.getVisibility() == View.VISIBLE) showSite(true);
             }
         });
         site.setWebChromeClient(chrome); // fullscreen video works the same as in the room
@@ -216,7 +226,10 @@ public class MainActivity extends Activity {
             if (reply != target && target != null && dur <= targetDur) return; // a shorter video: an ad
             target = reply;
             targetDur = dur;
+            double w = m.optDouble("w", 0), h = m.optDouble("h", 0);
+            if (w > 0 && h > 0 && Double.isFinite(w / h)) aspect = Math.max(0.5, Math.min(3, w / h));
             String ev = m.optString("ev");
+            if (ev.equals("play") && !fitTried) { fitTried = true; setFit(true); } // the film started: show just the film
             JSONObject out = new JSONObject()
                     .put("ev", ev.equals("play") || ev.equals("pause") || ev.equals("seeked") ? ev : "status")
                     .put("t", t).put("paused", m.optBoolean("paused", true)).put("dur", dur);
@@ -231,10 +244,35 @@ public class MainActivity extends Activity {
         siteBox.setVisibility(show ? View.VISIBLE : View.GONE);
         chatToggle.setText(chatSmall ? "Чат ▴" : "Чат ▾");
         chatToggle.setContentDescription(chatSmall ? "Развернуть чат" : "Свернуть чат");
+        fitToggle.setText(fit ? "Сайт" : "⛶ Видео");
+        fitToggle.setContentDescription(fit ? "Показать сайт целиком" : "Растянуть видео");
+        // video only: the top part is as tall as the film needs (up to 3/4 of the screen), the room gets the rest
+        View root = (View) siteBox.getParent();
+        int tall = siteBar.getHeight() + (int) Math.round(site.getWidth() / aspect);
+        siteBox.setLayoutParams(fit && !chatSmall && site.getWidth() > 0
+                ? new LinearLayout.LayoutParams(-1, Math.min(tall, root.getHeight() * 3 / 4))
+                : new LinearLayout.LayoutParams(-1, 0, 1.4f));
         // folded: just the reactions row and the message field of the room page (about 120 CSS px)
         int small = Math.round(120 * getResources().getDisplayMetrics().density);
         web.setLayoutParams(show && chatSmall ? new LinearLayout.LayoutParams(-1, small) : new LinearLayout.LayoutParams(-1, 0, 1));
         web.evaluateJavascript("document.body && document.body.classList.toggle('split', " + show + ")", null);
+    }
+
+    private void setFit(boolean on) {
+        if (target == null) {
+            Toast.makeText(this, "Сначала включите видео на сайте", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        fit = on;
+        site.evaluateJavascript("window.wtFitKey=" + JSONObject.quote(fitKey), null);
+        target.postMessage("{\"fit\":" + on + ",\"key\":" + JSONObject.quote(fitKey) + "}");
+        showSite(true);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (siteBox.getVisibility() == View.VISIBLE) siteBox.post(() -> showSite(true)); // new width, new height for the film
     }
 
     @Override
