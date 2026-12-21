@@ -97,6 +97,7 @@
   .danger { background: #b3261e !important; border-color: #b3261e !important; box-shadow: none !important; }
   /* reactions fly over the video */
   #reacts { display: flex; gap: 6px; padding: 6px 12px 0; overflow-x: auto; }
+  #reacts .voice[aria-pressed="true"] { background: #c62828; border-color: #c62828; }
   #reacts button { min-height: 36px; padding: 2px 10px; font-size: 18px; background: #ffffff0d; border-color: var(--line); box-shadow: none; }
   .fly { position: absolute; bottom: 8px; font-size: 34px; pointer-events: none; z-index: 3; animation: fly 2.6s ease-out forwards; }
   @keyframes fly { 0% { transform: translateY(0) scale(.5); opacity: 0; } 12% { opacity: 1; transform: translateY(-12px) scale(1.15); }
@@ -481,7 +482,7 @@ function connect() {
 const es = new EventSource(`/events?room=${room}&dev=${dev}&name=${encodeURIComponent(name)}`);
 // 404 or 403 closes the stream for good; network drops only reconnect.
 es.onerror = () => { if (es.readyState === EventSource.CLOSED) gate('Комната не найдена: её закрыли, ссылка устарела или вас из неё удалили.'); };
-es.addEventListener('me', (e) => { me = JSON.parse(e.data); });
+es.addEventListener('me', (e) => { me = JSON.parse(e.data); if (mic) post('voice', { on: true }); }); // back after a network drop
 es.addEventListener('kicked', () => { es.close(); gate('Хозяин удалил вас из комнаты.'); });
 es.addEventListener('closed', () => { es.close(); gate('Хозяин закрыл комнату.'); });
 es.addEventListener('state', (e) => {
@@ -492,10 +493,11 @@ es.addEventListener('state', (e) => {
   $('open').hidden = !canControl();
   if (st.video) info(st.video.title);
   if (pendingShare) { pendingShare = false; shareIn($('url').value); }
-  renderQueue();
+  renderQueue(); renderVoice(); syncVoice();
   if (sheet === $('roomSheet')) renderRoomSheet();
   apply();
 });
+es.addEventListener('signal', (e) => onSignal(JSON.parse(e.data)));
 es.addEventListener('queue', (e) => { queue = JSON.parse(e.data); renderQueue(); });
 es.addEventListener('react', (e) => fly(JSON.parse(e.data).e));
 es.addEventListener('chat', (e) => {
@@ -509,6 +511,7 @@ es.addEventListener('chat', (e) => {
 }
 
 function gate(msg) {
+  leaveVoice();
   $('gate').style.display = 'flex'; $('gateMsg').textContent = msg;
   if (canSite()) Android.closeSite();
 }
@@ -556,6 +559,81 @@ $('reacts').append(...EMOJI.map((e) => {
   b.onclick = () => { if (Date.now() - reactAt > 300) { reactAt = Date.now(); post('react', { e }); } };
   return b;
 }));
+// --- voice chat: everyone in the call sends their microphone straight to everyone else (WebRTC);
+// the server only passes offers and network candidates along (signal). Of two people, the smaller id offers.
+const peers = new Map(); // other person's id -> { pc, audio, wait: candidates that came before the offer }
+let mic = null;
+const voiceBtn = el('button', '🎙', 'voice'), muteBtn = el('button', '🎤', 'voice');
+$('reacts').prepend(voiceBtn, muteBtn);
+muteBtn.hidden = true;
+function renderVoice() {
+  const n = st ? st.people.filter((p) => p.voice).length : 0, live = mic && mic.getAudioTracks()[0].enabled;
+  voiceBtn.textContent = mic ? '📵' : n ? `🎙 ${n}` : '🎙';
+  voiceBtn.setAttribute('aria-label', mic ? 'Выйти из голосового чата' : `Голосовой чат${n ? ', сейчас в нём ' + n : ''}`);
+  voiceBtn.title = voiceBtn.getAttribute('aria-label');
+  press(voiceBtn, !!mic);
+  muteBtn.hidden = !mic;
+  muteBtn.textContent = live ? '🎤' : '🔇';
+  muteBtn.setAttribute('aria-label', live ? 'Выключить микрофон' : 'Включить микрофон');
+}
+voiceBtn.onclick = async () => {
+  if (mic) return leaveVoice();
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch { return info('Нет доступа к микрофону: разрешите его приложению или сайту в настройках'); }
+  const r = await post('voice', { on: true });
+  if (!r.ok) { info(await r.text()); return leaveVoice(); }
+  info('Вы в голосовом чате. 🎤 — выключить микрофон, 📵 — выйти. Лучше в наушниках, чтобы не было эха.');
+  renderVoice(); syncVoice();
+};
+muteBtn.onclick = () => { const t = mic.getAudioTracks()[0]; t.enabled = !t.enabled; renderVoice(); };
+function leaveVoice() {
+  if (mic) { for (const t of mic.getTracks()) t.stop(); mic = null; post('voice', { on: false }); }
+  for (const id of [...peers.keys()]) dropPeer(id);
+  renderVoice();
+}
+function dropPeer(id) {
+  const p = peers.get(id);
+  if (!p) return;
+  p.pc.close(); p.audio.srcObject = null; peers.delete(id);
+}
+function peer(id) {
+  const pc = new RTCPeerConnection({ iceServers: me.ice || [] }), p = { pc, audio: new Audio(), wait: [] };
+  peers.set(id, p);
+  for (const t of mic.getTracks()) pc.addTrack(t, mic);
+  pc.onicecandidate = (e) => { if (e.candidate) post('signal', { to: id, data: { c: e.candidate } }); };
+  pc.ontrack = (e) => { p.audio.srcObject = e.streams[0]; p.audio.play().catch(() => {}); };
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' && peers.get(id) === p) dropPeer(id); }; // syncVoice calls again
+  return p;
+}
+async function syncVoice() {
+  if (!st || !me.id) return;
+  const want = new Set(mic ? st.people.filter((x) => x.voice && x.id !== me.id).map((x) => x.id) : []);
+  for (const id of [...peers.keys()]) if (!want.has(id)) dropPeer(id);
+  for (const id of want) if (!peers.has(id) && me.id < id) {
+    const { pc } = peer(id);
+    await pc.setLocalDescription(await pc.createOffer());
+    post('signal', { to: id, data: { sdp: pc.localDescription } });
+  }
+}
+setInterval(syncVoice, 5000);
+async function onSignal({ from, data }) {
+  if (!mic || !data) return;
+  const p = peers.get(from) || peer(from);
+  try {
+    if (data.sdp) {
+      await p.pc.setRemoteDescription(data.sdp);
+      for (const c of p.wait.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
+      if (data.sdp.type === 'offer') {
+        await p.pc.setLocalDescription(await p.pc.createAnswer());
+        post('signal', { to: from, data: { sdp: p.pc.localDescription } });
+      }
+    } else if (data.c) {
+      if (p.pc.remoteDescription) await p.pc.addIceCandidate(data.c).catch(() => {});
+      else p.wait.push(data.c); // the candidate overtook the offer
+    }
+  } catch { dropPeer(from); }
+}
+
 function fly(e) {
   const f = el('span', e, 'fly');
   f.style.left = 8 + Math.random() * 80 + '%';
@@ -575,7 +653,7 @@ function renderRoomSheet() {
   press($('rsAll'), st.remote !== 'host'); press($('rsHost'), st.remote === 'host');
   $('people').replaceChildren(...st.people.map((p) => {
     const li = el('li', '');
-    li.append(el('span', p.name + (p.id === st.owner ? ' 👑' : '') + (p.id === me.id ? ' (вы)' : '')));
+    li.append(el('span', p.name + (p.id === st.owner ? ' 👑' : '') + (p.voice ? ' 🎙' : '') + (p.id === me.id ? ' (вы)' : '')));
     if (me.owner && p.id !== me.id) {
       const k = el('button', 'Выгнать', 'ghost');
       k.onclick = () => { if (confirm(`Выгнать ${p.name}? Вернуться в комнату он не сможет.`)) post('kick', { id: p.id }); };

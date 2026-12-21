@@ -107,6 +107,18 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   await a.until(/event: react\ndata: \{"e":"🔥","name":"C"\}/);
   assert.strictEqual((await c.post('react', { e: '<img>' })).status, 400);
 
+  // voice: only people in the call can pass offers to each other, through the server
+  const idOf = (v) => v.seen.match(/event: me\ndata: \{"id":"([0-9a-f]+)"/)[1];
+  assert.match(a.seen, /"ice":\[\{"urls":"stun:/);
+  assert.strictEqual((await a.post('signal', { to: idOf(b), data: { x: 1 } })).status, 409); // not in the call yet
+  assert.strictEqual((await a.post('voice', { on: true })).status, 204);
+  assert.strictEqual((await b.post('voice', { on: true })).status, 204);
+  await a.until(/"voice":true[^]*"voice":true/);
+  assert.strictEqual((await a.post('signal', { to: idOf(b), data: { sdp: 'offer' } })).status, 204);
+  await b.until(new RegExp(`event: signal\ndata: \\{"from":"${idOf(a)}","data":\\{"sdp":"offer"\\}\\}`));
+  assert.strictEqual((await b.post('voice', { on: false })).status, 204);
+  assert.strictEqual((await a.post('signal', { to: idOf(b), data: {} })).status, 409); // b left the call
+
   // owner away: anyone may drive again
   a.close();
   await b.until(/"ownerHere":false/);

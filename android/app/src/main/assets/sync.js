@@ -59,6 +59,11 @@
     fit(f, d.wtFit);
     up(d.wtFit, d.key);
   });
+  // In "video only" a tap is for the browser's buttons (they show and hide); the site's player would take it as pause.
+  // Runs first: this script is added before the site's own.
+  for (const t of ['click', 'dblclick', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend']) {
+    addEventListener(t, (e) => { if (v && e.target === v && v.hasAttribute('data-wt-fit')) e.stopImmediatePropagation(); }, true);
+  }
   setInterval(() => { const el = pick(); if (el && el !== v) hook(el); send('status'); }, 1000);
   wtSync.onmessage = (e) => {
     if (!v) return;

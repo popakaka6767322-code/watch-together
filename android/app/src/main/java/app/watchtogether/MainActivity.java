@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private View fullscreen;
     private WebChromeClient.CustomViewCallback exitFullscreen;
     private WebChromeClient chrome; // WebView.getWebChromeClient() needs Android 8+
+    private android.webkit.PermissionRequest micAsk; // the room page wants the microphone; waiting for Android's answer
     private String shared;  // video link from another app's "Share", waiting for the page
     private boolean loaded; // the page has finished loading and can take it
     // "any site" mode: a second browser for the film's site; the room page drives its video
@@ -93,6 +94,20 @@ public class MainActivity extends Activity {
             }
         });
         chrome = new WebChromeClient() {
+            // voice chat: only our own room page gets the microphone, never the film sites
+            @Override
+            public void onPermissionRequest(android.webkit.PermissionRequest req) {
+                String audio = android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE;
+                if (!host.equals(req.getOrigin().getHost()) || !java.util.Arrays.asList(req.getResources()).contains(audio)) {
+                    req.deny();
+                } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    req.grant(new String[] {audio});
+                } else {
+                    micAsk = req;
+                    requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 1);
+                }
+            }
+
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 fullscreen = view;
@@ -344,6 +359,15 @@ public class MainActivity extends Activity {
     // the site keeps its bar and a bit of film; the room keeps its reactions and message field
     private int clampBox(int h, int content) {
         return Math.max(siteBar.getHeight() + dp(80), Math.min(h, content - dp(120)));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (micAsk == null) return;
+        if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            micAsk.grant(new String[] {android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        else micAsk.deny();
+        micAsk = null;
     }
 
     @Override

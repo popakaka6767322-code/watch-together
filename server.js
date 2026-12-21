@@ -165,6 +165,18 @@ const MAX_ROOMS = 50, MAX_PER_IP = 10, REPORTS_TO_HIDE = 3;
 // An empty room waits this long before it is deleted: a reload, a dropped network or a phone
 // switching apps must not kill it.
 const EMPTY_MS = Number(process.env.EMPTY_MS) || 120e3;
+// Voice chat: browsers talk to each other directly (WebRTC); the server only passes their offers along.
+// Phones behind mobile NAT need a relay: coturn on this host (install.sh), with short-lived passwords.
+const MAX_VOICE = 8; // everyone sends to everyone, so a call this size is the most a phone uplink carries well
+const TURN_SECRET = process.env.TURN_SECRET, TURN_HOST = process.env.TURN_HOST;
+function iceServers(pid) {
+  const list = [{ urls: 'stun:stun.l.google.com:19302' }];
+  if (!TURN_SECRET || !TURN_HOST) return list;
+  const username = `${Math.floor(Date.now() / 1000) + 12 * 3600}:${pid}`; // coturn's use-auth-secret scheme
+  const credential = crypto.createHmac('sha1', TURN_SECRET).update(username).digest('base64');
+  list.push({ urls: [`turn:${TURN_HOST}:3478?transport=udp`, `turn:${TURN_HOST}:3478?transport=tcp`], username, credential });
+  return list;
+}
 const EMOJI = ['😂', '🔥', '❤️', '😱', '👏', '❄️'];
 const REASONS = ['Спам', 'Оскорбления', '18+', 'Авторские права', 'Другое'];
 const pidOf = (dev) => crypto.createHash('sha256').update('wt:' + dev).digest('hex').slice(0, 10);
@@ -202,7 +214,12 @@ function create(body, ip, res) {
 
 const now = (r) => (r.playing ? r.time + (Date.now() - r.at) / 1000 : r.time);
 const ownerHere = (r) => [...r.clients].some((c) => c.dev === r.owner);
-const people = (r) => [...new Map([...r.clients].map((c) => [c.pid, { id: c.pid, name: c.name }])).values()];
+const people = (r) => {
+  const m = new Map();
+  for (const c of r.clients) m.set(c.pid, { id: c.pid, name: c.name, voice: !!c.voice || !!(m.get(c.pid) || {}).voice });
+  return [...m.values()];
+};
+const inVoice = (r) => new Set([...r.clients].filter((c) => c.voice).map((c) => c.pid));
 const state = (r) => ({
   name: r.name, public: r.public, remote: r.remote, owner: pidOf(r.owner), ownerHere: ownerHere(r),
   video: r.video, playing: r.playing, time: now(r), viewers: people(r).length, people: people(r),
@@ -224,7 +241,7 @@ function events(req, res, id, q) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   Object.assign(res, { dev, pid: pidOf(dev), name: clean(q.get('name'), 30) || 'Гость' });
   r.clients.add(res);
-  res.write(`event: me\ndata: ${JSON.stringify({ id: res.pid, owner: dev === r.owner })}\n\n`);
+  res.write(`event: me\ndata: ${JSON.stringify({ id: res.pid, owner: dev === r.owner, ice: iceServers(res.pid) })}\n\n`);
   res.write(`event: chat\ndata: ${JSON.stringify(r.chat)}\n\n`);
   res.write(`event: queue\ndata: ${JSON.stringify(queueView(r))}\n\n`);
   broadcast(r, 'state', state(r));
@@ -327,6 +344,18 @@ async function api(action, body, ip, res) {
     if (!EMOJI.includes(body.e)) return send(res, 400, 'bad emoji');
     if (tooFast(r, 'r' + dev, 250)) return send(res, 429, 'Не так быстро');
     broadcast(r, 'react', { e: body.e, name });
+    return send(res, 204);
+  } else if (action === 'voice') {
+    const pid = pidOf(dev), on = !!body.on;
+    if (on && !inVoice(r).has(pid) && inVoice(r).size >= MAX_VOICE) return send(res, 429, `В голосовом чате уже ${MAX_VOICE} человек`);
+    for (const c of r.clients) if (c.dev === dev) c.voice = on;
+    broadcast(r, 'state', state(r));
+    return send(res, 204);
+  } else if (action === 'signal') { // an offer, answer or network candidate for one other person in the call
+    const from = pidOf(dev), voice = inVoice(r);
+    if (!voice.has(from) || !voice.has(body.to) || from === body.to) return send(res, 409, 'not in voice');
+    const msg = `event: signal\ndata: ${JSON.stringify({ from, data: body.data })}\n\n`;
+    for (const c of r.clients) if (c.pid === body.to && c.voice && !c.writableEnded) c.write(msg);
     return send(res, 204);
   } else if (action === 'settings') {
     if (ownerOnly()) return;
