@@ -20,19 +20,31 @@
   };
   // "Video only": the player's frame (and every frame around it) is stretched over the whole page.
   // The video's own frame asks its parents, since only a parent can resize the <iframe> it lives in.
+  // Everything but the player is hidden (not just covered): a site's fixed header, transformed containers
+  // or scroll position would otherwise show above it or shift it.
   const css = () => {
     if (document.getElementById('wt-fit')) return;
     const st = document.createElement('style');
     st.id = 'wt-fit';
-    st.textContent = '[data-wt-fit]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;'
-      + 'min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;transform:none!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important}'
-      + 'html[data-wt-fit-root]{overflow:hidden!important}';
+    st.textContent = '[data-wt-fit-hide]{display:none!important}'
+      + '[data-wt-fit-path],html[data-wt-fit-root]>body{position:static!important;transform:none!important;filter:none!important;perspective:none!important;'
+      + 'contain:none!important;will-change:auto!important;z-index:auto!important;overflow:visible!important}'
+      + 'html[data-wt-fit-root],html[data-wt-fit-root]>body{overflow:hidden!important;background:#000!important;margin:0!important}'
+      + '[data-wt-fit]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;'
+      + 'min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;transform:none!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important}';
     (document.head || document.documentElement).append(st);
   };
   const fit = (el, on) => {
     css();
-    el.toggleAttribute('data-wt-fit', on);
+    for (const a of ['data-wt-fit', 'data-wt-fit-path', 'data-wt-fit-hide']) for (const x of document.querySelectorAll(`[${a}]`)) x.removeAttribute(a);
     document.documentElement.toggleAttribute('data-wt-fit-root', on);
+    if (!on) return;
+    el.setAttribute('data-wt-fit', '');
+    for (let n = el; n !== document.body && n.parentElement; n = n.parentElement) {
+      if (n !== el) n.setAttribute('data-wt-fit-path', '');
+      for (const sib of n.parentElement.children) if (sib !== n && !/^(SCRIPT|STYLE|LINK)$/.test(sib.tagName)) sib.setAttribute('data-wt-fit-hide', '');
+    }
+    scrollTo(0, 0);
   };
   const up = (on, key) => { if (window.parent !== window) window.parent.postMessage({ wtFit: on, key }, '*'); };
   addEventListener('message', (e) => {
