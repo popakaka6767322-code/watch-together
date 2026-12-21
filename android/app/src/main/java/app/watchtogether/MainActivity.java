@@ -46,6 +46,8 @@ public class MainActivity extends Activity {
     private TextView siteTitle;
     private String siteUrl;
     private Button chatToggle, fitToggle;
+    private View handle; // drag it to share the screen between the film and the chat
+    private float split;  // the film's share of the screen the viewer chose (0: not chosen yet), kept between runs
     private boolean browsing; // picking a video on YouTube etc.: the browser takes the whole screen
     // a video page of the services the picker opens; tapping a video there sends it to the room
     private static final Pattern VIDEO_PAGE = Pattern.compile(
@@ -125,6 +127,7 @@ public class MainActivity extends Activity {
                 android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
                 v.setPadding(i.left, i.top, i.right, i.bottom);
+                if (siteBox != null && siteBox.getVisibility() == View.VISIBLE) v.post(() -> showSite(true)); // the keyboard took or gave back room
                 return WindowInsets.CONSUMED;
             });
         }
@@ -215,6 +218,35 @@ public class MainActivity extends Activity {
         root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1.4f)); // the site gets ~60% of the height
         siteBox = box;
 
+        TextView grip = new TextView(this);
+        grip.setText("━━━");
+        grip.setTextColor(0xFF5A6478);
+        grip.setGravity(android.view.Gravity.CENTER);
+        grip.setBackgroundColor(0xFF0F1115);
+        grip.setContentDescription("Потяните вверх или вниз, чтобы изменить размер видео и чата");
+        grip.setVisibility(View.GONE);
+        split = getPreferences(MODE_PRIVATE).getFloat("split", 0);
+        grip.setOnTouchListener((v, e) -> {
+            int content = content();
+            if (content <= 0) return true;
+            int[] at = new int[2];
+            siteBox.getLocationOnScreen(at);
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) chatSmall = false;
+            split = clampBox(Math.round(e.getRawY() - at[1] - v.getHeight() / 2f), content) / (float) content;
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                getPreferences(MODE_PRIVATE).edit().putFloat("split", split).apply();
+                v.performClick();
+            }
+            showSite(true);
+            return true;
+        });
+        handle = grip;
+        root.addView(grip, new LinearLayout.LayoutParams(-1, dp(26)));
+        // keyboard, rotation: the screen changed size, so lay the two parts out again
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot && siteBox.getVisibility() == View.VISIBLE) v.post(() -> showSite(true));
+        });
+
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
                 || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         Set<String> anyOrigin = Collections.singleton("*"); // films play in frames of other sites
@@ -263,14 +295,16 @@ public class MainActivity extends Activity {
         chatToggle.setContentDescription(chatSmall ? "Развернуть чат" : "Свернуть чат");
         fitToggle.setText(fit ? "Сайт" : "⛶ Видео");
         fitToggle.setContentDescription(fit ? "Показать сайт целиком" : "Растянуть видео");
-        // video only: the top part is as tall as the film needs (up to 3/4 of the screen), the room gets the rest
-        View root = (View) siteBox.getParent();
+        handle.setVisibility(show && !browsing ? View.VISIBLE : View.GONE);
+        // the size the viewer dragged to; else in video only as tall as the film needs (up to 3/4), the room gets the rest
+        int content = content();
         int tall = siteBar.getHeight() + (int) Math.round(site.getWidth() / aspect);
-        siteBox.setLayoutParams(fit && !chatSmall && site.getWidth() > 0
-                ? new LinearLayout.LayoutParams(-1, Math.min(tall, root.getHeight() * 3 / 4))
+        siteBox.setLayoutParams(browsing || chatSmall || content <= 0 ? new LinearLayout.LayoutParams(-1, 0, 1.4f)
+                : split > 0 ? new LinearLayout.LayoutParams(-1, clampBox(Math.round(split * content), content))
+                : fit && site.getWidth() > 0 ? new LinearLayout.LayoutParams(-1, Math.min(tall, content * 3 / 4))
                 : new LinearLayout.LayoutParams(-1, 0, 1.4f));
         // folded: just the reactions row and the message field of the room page (about 120 CSS px)
-        int small = Math.round(120 * getResources().getDisplayMetrics().density);
+        int small = dp(120);
         web.setLayoutParams(show && browsing ? new LinearLayout.LayoutParams(-1, 0) // kept running, just out of sight
                 : show && chatSmall ? new LinearLayout.LayoutParams(-1, small) : new LinearLayout.LayoutParams(-1, 0, 1));
         web.evaluateJavascript("document.body && document.body.classList.toggle('split', " + show + ")", null);
@@ -297,10 +331,19 @@ public class MainActivity extends Activity {
         showSite(true);
     }
 
-    @Override
-    public void onConfigurationChanged(android.content.res.Configuration c) {
-        super.onConfigurationChanged(c);
-        if (siteBox.getVisibility() == View.VISIBLE) siteBox.post(() -> showSite(true)); // new width, new height for the film
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // the screen height the site and the room share (bars and keyboard taken out)
+    private int content() {
+        View root = (View) siteBox.getParent();
+        return root.getHeight() - root.getPaddingTop() - root.getPaddingBottom() - dp(26); // the handle
+    }
+
+    // the site keeps its bar and a bit of film; the room keeps its reactions and message field
+    private int clampBox(int h, int content) {
+        return Math.max(siteBar.getHeight() + dp(80), Math.min(h, content - dp(120)));
     }
 
     @Override
