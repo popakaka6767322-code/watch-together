@@ -26,8 +26,9 @@
     if (document.getElementById('wt-fit')) return;
     const st = document.createElement('style');
     st.id = 'wt-fit';
-    // a dropdown laid over the player (the dubbing picker) is the site's, not the player's: it waits for "Сайт"
-    st.textContent = '[data-wt-fit-hide],[data-wt-fit] select{display:none!important}'
+    // players often hide the browser's own buttons; in "video only" they are the only ones, so bring them back
+    st.textContent = '[data-wt-fit-hide]{display:none!important}'
+      + '[data-wt-fit]::-webkit-media-controls,[data-wt-fit]::-webkit-media-controls-enclosure,[data-wt-fit]::-webkit-media-controls-panel{display:flex!important}'
       + '[data-wt-fit-path],html[data-wt-fit-root]>body{position:static!important;transform:none!important;filter:none!important;perspective:none!important;'
       + 'contain:none!important;will-change:auto!important;z-index:auto!important;overflow:visible!important}'
       + 'html[data-wt-fit-root],html[data-wt-fit-root]>body{overflow:hidden!important;background:#000!important;margin:0!important}'
@@ -46,17 +47,6 @@
       for (const sib of n.parentElement.children) if (sib !== n && !/^(SCRIPT|STYLE|LINK)$/.test(sib.tagName)) sib.setAttribute('data-wt-fit-hide', '');
     }
     scrollTo(0, 0);
-  };
-  // The player: the biggest box around the video that is still about the video's size (its buttons included).
-  const playerBox = (v) => {
-    const r = v.getBoundingClientRect(), area = r.width * r.height;
-    let box = v;
-    for (let n = v.parentElement; area > 0 && n && n !== document.body; n = n.parentElement) {
-      const q = n.getBoundingClientRect();
-      if (q.width * q.height > area * 1.6) break;
-      box = n;
-    }
-    return box;
   };
   const up = (on, key) => { if (window.parent !== window) window.parent.postMessage({ wtFit: on, key }, '*'); };
   addEventListener('message', (e) => {
@@ -77,12 +67,11 @@
     if (c.play) v.play().catch(() => {});
     if (c.pause) v.pause();
     if (typeof c.fit === 'boolean') {
-      // in the video's own page keep only the player (video plus its buttons), e.g. without the dubbing picker,
-      // then ask the pages around it to stretch this frame
-      const box = playerBox(v);
-      if (box === v && c.fit && !v.hasAttribute('data-wt-fit')) v.wtControls = v.controls;
-      fit(box, c.fit);
-      if (box === v) v.controls = c.fit || !!v.wtControls; // nothing around the bare video: give it its own buttons
+      // in the video's own page keep only the video: the player's bar and pickers (dubbing, quality) never hide,
+      // so the browser's own buttons, which do, take their place; then the pages around stretch this frame
+      if (c.fit && !v.hasAttribute('data-wt-fit')) v.wtControls = v.controls;
+      fit(v, c.fit);
+      v.controls = c.fit || !!v.wtControls;
       up(c.fit, c.key);
     }
   };
