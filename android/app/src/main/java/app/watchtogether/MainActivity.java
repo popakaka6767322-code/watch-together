@@ -46,6 +46,11 @@ public class MainActivity extends Activity {
     private TextView siteTitle;
     private String siteUrl;
     private Button chatToggle, fitToggle;
+    private boolean browsing; // picking a video on YouTube etc.: the browser takes the whole screen
+    // a video page of the services the picker opens; tapping a video there sends it to the room
+    private static final Pattern VIDEO_PAGE = Pattern.compile(
+            "https://(?:(?:(?:www|m|music)\\.)?youtube\\.com/(?:watch\\?(?:.*&)?v=|shorts/|live/)[\\w-]{11}"
+            + "|youtu\\.be/[\\w-]{11}|rutube\\.ru/video/[0-9a-f]{32}|(?:vkvideo\\.ru|(?:m\\.)?vk\\.com)/video-?\\d+_\\d+).*");
     private View siteBar;
     private boolean fit, fitTried;  // "video only": the site's player fills the top of the screen
     private double aspect = 16 / 9.0; // of the film, so the top part fits it without black bars
@@ -190,7 +195,13 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                picked(url); // YouTube changes pages without loading them, so watch the address instead
+            }
+
+            @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                if (picked(url)) return;
                 target = null; // frames of the previous page are gone
                 targetDur = 0;
                 fit = fitTried = false;
@@ -218,7 +229,7 @@ public class MainActivity extends Activity {
 
     // A report from a frame of the film's site. The site is not trusted: only clean numbers reach the room page.
     private void fromSite(String data, JavaScriptReplyProxy reply) {
-        if (data == null) return;
+        if (data == null || browsing) return; // previews on YouTube's home page are not the room's film
         try {
             JSONObject m = new JSONObject(data);
             double t = m.getDouble("t"), dur = m.optDouble("dur", 0);
@@ -242,6 +253,12 @@ public class MainActivity extends Activity {
     private void showSite(boolean show) {
         if (siteBox == null) return;
         siteBox.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show && browsing) { // left the service without picking: stop whatever it plays
+            browsing = false;
+            site.loadUrl("about:blank");
+        }
+        chatToggle.setVisibility(browsing ? View.GONE : View.VISIBLE);
+        fitToggle.setVisibility(browsing ? View.GONE : View.VISIBLE);
         chatToggle.setText(chatSmall ? "Чат ▴" : "Чат ▾");
         chatToggle.setContentDescription(chatSmall ? "Развернуть чат" : "Свернуть чат");
         fitToggle.setText(fit ? "Сайт" : "⛶ Видео");
@@ -254,8 +271,19 @@ public class MainActivity extends Activity {
                 : new LinearLayout.LayoutParams(-1, 0, 1.4f));
         // folded: just the reactions row and the message field of the room page (about 120 CSS px)
         int small = Math.round(120 * getResources().getDisplayMetrics().density);
-        web.setLayoutParams(show && chatSmall ? new LinearLayout.LayoutParams(-1, small) : new LinearLayout.LayoutParams(-1, 0, 1));
+        web.setLayoutParams(show && browsing ? new LinearLayout.LayoutParams(-1, 0) // kept running, just out of sight
+                : show && chatSmall ? new LinearLayout.LayoutParams(-1, small) : new LinearLayout.LayoutParams(-1, 0, 1));
         web.evaluateJavascript("document.body && document.body.classList.toggle('split', " + show + ")", null);
+    }
+
+    // While browsing: a video page was opened. Hand it to the room page and leave the browser.
+    private boolean picked(String url) {
+        if (!browsing || url == null || !VIDEO_PAGE.matcher(url).matches()) return false;
+        web.evaluateJavascript("window.shareIn && shareIn(" + JSONObject.quote(url) + ")", null);
+        site.stopLoading();
+        siteUrl = null;
+        showSite(false); // also blanks the browser, which stops the video YouTube may have started
+        return true;
     }
 
     private void setFit(boolean on) {
@@ -309,6 +337,17 @@ public class MainActivity extends Activity {
                     site.loadUrl(url);
                     siteTitle.setText(Uri.parse(url).getHost());
                 }
+                showSite(true);
+            });
+        }
+
+        @JavascriptInterface
+        public void browse(String url) { // the picker's YouTube / Rutube / VK tile
+            runOnUiThread(() -> {
+                browsing = true;
+                siteUrl = null;
+                site.loadUrl(url);
+                siteTitle.setText("Выберите видео");
                 showSite(true);
             });
         }

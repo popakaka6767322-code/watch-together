@@ -433,8 +433,10 @@ const closePicker = closeSheet;
 $('pick').onclick = $('emptyPick').onclick = openPicker;
 $('other').onclick = () => { closePicker(); $('url').focus(); };
 $('histClear').onclick = () => { localStorage.removeItem(HIST); renderHist(); };
-for (const a of document.querySelectorAll('a.tile')) a.addEventListener('click', () => {
+for (const a of document.querySelectorAll('a.tile')) a.addEventListener('click', (e) => {
   closePicker();
+  // in the app the service opens in the built-in browser, and the video tapped there comes straight here (shareIn)
+  if (window.Android && Android.browse && a.dataset.hint !== 'drive') { e.preventDefault(); Android.browse(a.href); return; }
   info(a.dataset.hint === 'drive'
     ? 'На Диске: ⋮ у видео → «Открыть доступ» → «Все, у кого есть ссылка» → «Копировать ссылку». Потом вставьте её сверху.'
     : 'Найдите видео, нажмите «Поделиться» → «Копировать ссылку» и вставьте её сверху.');
