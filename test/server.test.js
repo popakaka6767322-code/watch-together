@@ -1,4 +1,8 @@
+const fs = require('node:fs');
+const path = require('node:path');
 process.env.EMPTY_MS = '100';
+process.env.ADMIN_KEY = 'secret-key';
+process.env.DATA_DIR = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wt-'));
 const test = require('node:test');
 const assert = require('node:assert');
 const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor } = require('../server');
@@ -32,30 +36,35 @@ test('swear words are starred, ordinary words are not', () => {
   for (const w of ['застрахуйте', 'хлебать', 'небо', 'употребляю', 'сабля', 'спидометр', 'хурма', 'учебник']) assert.strictEqual(censor(w), w);
 });
 
-test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t) => {
+// a running server with helpers: call the API, create a room, sit in it as a viewer
+async function start(t) {
   await new Promise((r) => server.listen(0, r));
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(() => new Promise((r) => { server.close(r); server.closeAllConnections(); }));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const devs = { A: 'a'.repeat(32), B: 'b'.repeat(32), C: 'c'.repeat(32), D: 'd'.repeat(32) };
+  const devs = Object.fromEntries([...'ABCDEF'].map((x) => [x, x.toLowerCase().repeat(32)]));
   const call = (a, b) => fetch(`${base}/api/${a}`, { method: 'POST', body: JSON.stringify(b) });
   const make = async (dev, b) => (await (await call('create', { dev, ...b })).json()).room;
   // a viewer: an open event stream plus helpers
   const join = async (room, who) => {
     const ac = new AbortController();
     const res = await fetch(`${base}/events?room=${room}&dev=${devs[who]}&name=${who}`, { signal: ac.signal });
-    if (res.status !== 200) return { status: res.status };
+    if (res.status !== 200) return { status: res.status, text: await res.text() };
     const reader = res.body.getReader();
     const v = { status: 200, seen: '', close: () => ac.abort(), post: (a, b) => call(a, { room, dev: devs[who], name: who, ...b }) };
     v.until = async (re) => { while (!re.test(v.seen)) { const c = await reader.read(); if (c.done) throw new Error('stream ended'); v.seen += new TextDecoder().decode(c.value); } };
     return v;
   };
+  return { base, devs, call, make, join };
+}
 
+test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t) => {
+  const { devs, call, make, join } = await start(t);
   assert.strictEqual((await call('create', {})).status, 400); // no device id
-  const room = await make(devs.A, { name: 'Кино   вечер', public: true });
+  const room = await make(devs.A, { name: 'Кино   вечер' }); // open unless asked otherwise
   const again = await call('create', { dev: devs.A });
   assert.strictEqual(again.status, 409); // one room per device, and the answer names it
   assert.strictEqual((await again.json()).room, room);
-  const priv = await make(devs.D, { name: 'тайная', public: false });
+  const priv = await make(devs.D, { name: 'тайная', access: 'link' });
 
   const a = await join(room, 'A');
   await a.until(/"owner":true/);
@@ -77,7 +86,7 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   assert.strictEqual((await b.post('settings', { remote: 'host' })).status, 403); // only the owner
   assert.strictEqual((await a.post('settings', { remote: 'host' })).status, 204);
   assert.strictEqual((await a.post('settings', { roomName: 'Кино ночью' })).status, 204);
-  await b.until(/"name":"Кино ночью","public":true,"remote":"host"/); // the owner's nickname does not rename the room
+  await b.until(/"name":"Кино ночью","access":"open","remote":"host"/); // the owner's nickname does not rename the room
   assert.strictEqual((await b.post('state', { playing: true, time: 5 })).status, 403);
   assert.strictEqual((await a.post('state', { playing: true, time: 42 })).status, 204);
   await b.until(/"playing":true,"time":4\d/);
@@ -98,6 +107,8 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   assert.strictEqual((await a.post('next', {})).status, 204);
   await c.until(/"site":"https:\/\/films.example\/2"/);
   await c.until(/Включаем/);
+  lobby = await (await call('rooms', {})).json(); // a room on the film's own site has its own tab
+  assert.deepStrictEqual([lobby.public.length, lobby.sites.map((x) => x.name)], [0, ['Кино ночью']]);
 
   // chat: swearing starred, flooding refused; reactions only from the list
   assert.strictEqual((await c.post('chat', { text: 'ну нахуй' })).status, 204);
@@ -132,15 +143,98 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   assert.strictEqual((await join(room, 'C')).status, 403);
   assert.strictEqual((await c.post('chat', { text: 'я тут' })).status, 403);
 
-  // three reports from different devices take the room off the public list
-  for (const w of ['B', 'C', 'D']) assert.strictEqual((await call('report', { room, dev: devs[w], reason: 'Спам' })).status, w === 'C' ? 403 : 204);
-  assert.strictEqual((await call('report', { room, dev: 'e'.repeat(32), reason: 'Спам' })).status, 204);
-  lobby = await (await call('rooms', {})).json();
-  assert.strictEqual(lobby.public.length, 0);
+  // reports from three people who are in the room take it off the list; one person counts once
+  assert.strictEqual((await call('report', { room, dev: devs.D, reason: 'Спам' })).status, 403); // not in the room
+  const e = await join(room, 'E'), f = await join(room, 'F');
+  for (const v of [b, b, b, e]) assert.strictEqual((await v.post('report', { reason: 'Спам' })).status, 204);
+  assert.strictEqual((await (await call('rooms', {})).json()).sites.length, 1);
+  assert.strictEqual((await f.post('report', { reason: 'Спам' })).status, 204);
+  assert.strictEqual((await (await call('rooms', {})).json()).sites.length, 0);
 
   // closing the room ends everyone's stream
   assert.strictEqual((await a2.post('close', {})).status, 204);
   await b.until(/event: closed/);
   assert.strictEqual((await join(room, 'B')).status, 404);
-  for (const v of [b, a2]) v.close();
+  for (const v of [b, a2, e, f]) v.close();
+});
+
+test('who may enter, friends, and the admin page', async (t) => {
+  const { base, devs, call, make, join } = await start(t);
+  const idOf = async (v) => { await v.until(/event: me/); return v.seen.match(/event: me\ndata: \{"id":"([0-9a-f]+)"/)[1]; };
+  const friends = async (who) => (await call('friends', { dev: devs[who] })).json();
+  const room = await make(devs.A, { name: 'Зал' });
+  const a = await join(room, 'A'), b = await join(room, 'B'), A = await idOf(a), B = await idOf(b);
+
+  // friendship: only someone in the same room can be asked, and it starts when they agree
+  assert.strictEqual((await call('friend', { dev: devs.C, id: A, on: true })).status, 403);
+  assert.strictEqual((await call('friend', { dev: devs.B, id: B, on: true })).status, 400); // oneself
+  assert.strictEqual((await b.post('friend', { id: A, on: true })).status, 204);
+  await a.until(/event: friends/);
+  assert.deepStrictEqual((await friends('A')).asks, [{ id: B, name: 'B' }]);
+  assert.deepStrictEqual((await friends('B')), { friends: [], asks: [], sent: [A] });
+
+  // only friends: those inside stay, a stranger is refused both the stream and the API, a friend enters
+  const s = await join(room, 'C');
+  assert.strictEqual((await b.post('settings', { access: 'friends' })).status, 403); // only the owner decides
+  assert.strictEqual((await a.post('settings', { access: 'nonsense' })).status, 204); // ignored
+  assert.strictEqual((await a.post('settings', { access: 'friends' })).status, 204);
+  assert.strictEqual((await s.post('chat', { text: 'я ещё тут' })).status, 204);
+  const no = await join(room, 'D');
+  assert.deepStrictEqual([no.status, no.text], [403, 'Хозяин пускает только своих друзей']);
+  assert.strictEqual((await call('chat', { room, dev: devs.D, text: 'пустите' })).status, 403);
+  b.close();
+  assert.strictEqual((await a.post('settings', { access: 'link' })).status, 204);
+  await a.until(/"viewers":2,[^]*"viewers":2,/);
+  assert.strictEqual((await a.post('settings', { access: 'friends' })).status, 204); // B has left and asked, but is not a friend yet
+  assert.strictEqual((await join(room, 'B')).status, 403);
+  assert.strictEqual((await a.post('friend', { id: B, on: true })).status, 204);
+  assert.deepStrictEqual((await friends('B')).friends, [{ id: A, name: 'A' }]);
+  assert.deepStrictEqual((await (await call('rooms', { dev: devs.B })).json()).friends.map((x) => x.name), ['Зал']);
+  assert.deepStrictEqual((await (await call('rooms', { dev: devs.D })).json()).friends, []);
+  const b2 = await join(room, 'B');
+  assert.strictEqual(b2.status, 200);
+
+  // locked: nobody new, friends included; whoever is inside may come back
+  b2.close();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual((await a.post('settings', { access: 'locked' })).status, 204);
+  assert.strictEqual((await join(room, 'B')).status, 403);
+  s.close();
+  assert.strictEqual((await join(room, 'C')).status, 200);
+  assert.strictEqual((await call('friend', { dev: devs.B, id: A, on: false })).status, 204);
+  assert.deepStrictEqual((await friends('A')).friends, []);
+
+  // admin: only with the key
+  const admin = async (body, key = 'secret-key') => { const r = await fetch(`${base}/api/admin`, { method: 'POST', headers: { 'x-admin-key': key }, body: JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
+  assert.strictEqual(await admin({}, 'wrong'), 403);
+  assert.strictEqual(await admin({}, ''), 403);
+  assert.strictEqual((await fetch(`${base}/admin`)).status, 200);
+  let d = await admin({});
+  assert.deepStrictEqual([d.rooms.length, d.total], [0, 1]); // a private room is not shown until someone complains
+  const c = await join(room, 'C');
+  await c.post('report', { reason: '18+' });
+  d = await admin({});
+  assert.deepStrictEqual([d.rooms[0].name, d.reports[0].reason, d.reports[0].chat[0].text], ['Зал', '18+', 'я ещё тут']);
+  assert.ok(!JSON.stringify(d).includes(devs.A)); // secret device ids never leave the server
+
+  // a blocked site cannot be opened, and rooms on it are closed
+  assert.strictEqual((await a.post('load', { url: 'https://www.bad.example/film', site: true })).status, 204);
+  assert.strictEqual(await admin({ do: 'block', host: 'просто слово' }), 400);
+  d = await admin({ do: 'block', host: 'https://www.bad.example/x' });
+  assert.deepStrictEqual(d.sites, ['bad.example']);
+  await a.until(/event: closed\ndata: [^\n]*сайт заблокирован/);
+  const next = await make(devs.A, {}), a2 = await join(next, 'A'), c2 = await join(next, 'C');
+  assert.strictEqual((await a2.post('load', { url: 'https://m.bad.example/film', site: true })).status, 403);
+  assert.strictEqual((await a2.post('load', { url: 'https://notbad.example/film', site: true })).status, 204);
+
+  // a ban ends the person's streams, closes their room, keeps them out everywhere and survives a restart
+  await admin({ do: 'ban', id: A, name: 'A' });
+  await c2.until(/event: closed/);
+  assert.strictEqual((await call('create', { dev: devs.A })).status, 403);
+  assert.strictEqual((await call('friends', { dev: devs.A })).status, 403);
+  const saved = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR, 'db.json'), 'utf8'));
+  assert.ok(saved.banned[A] && saved.sites.includes('bad.example') && saved.reports.length);
+  await admin({ do: 'unban', id: A });
+  assert.strictEqual((await call('create', { dev: devs.A })).status, 200);
+  assert.strictEqual((await admin({ do: 'done', id: d.reports[0].id })).reports.some((x) => x.room === room), false);
 });

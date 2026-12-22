@@ -64,7 +64,7 @@
   #join button { font-size: 17px; padding: 14px 24px; }
   #gate { position: absolute; inset: 0; z-index: 4; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--bg); text-align: center; }
   #gate p { margin: 0; color: var(--muted); }
-  #roomName { font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #roomName { background: none; border: 0; box-shadow: none; color: inherit; padding: 0; text-align: left; font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   #toLobby, #roomMenu { min-height: 38px; width: 38px; padding: 0; flex: none; }
   .row #suggest { width: 44px; padding: 0; flex: none; font-size: 20px; }
   .row #open[hidden] { display: none; }
@@ -79,6 +79,18 @@
   .rooms .n { color: var(--muted); font-size: 14px; white-space: nowrap; }
   .rooms small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   #pub:empty::before { content: "Сейчас открытых комнат нет. Создайте первую!"; color: var(--muted); }
+  #sites:empty::before { content: "Сейчас на сайтах никто не смотрит"; color: var(--muted); }
+  [hidden] { display: none !important; }
+  .tabs { display: flex; gap: 8px; margin: 18px 0 10px; }
+  .tabs button { flex: 1; background: var(--surface); border-color: var(--line); color: var(--text); box-shadow: none; }
+  .tabs button[aria-pressed="true"] { border-color: #9fd3ff; background: #1d2a48; }
+  .note { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .people li { display: flex; align-items: center; gap: 8px; }
+  .people li span { flex: 1; overflow-wrap: anywhere; }
+  .people button { min-height: 38px; padding: 4px 12px; font-size: 13px; }
+  #lobby details { margin-top: 18px; }
+  #lobby summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
   .nick { display: flex; align-items: center; gap: 10px; margin-top: 24px; color: var(--muted); }
   .nick input { flex: 1; min-width: 0; }
   /* create and room sheets */
@@ -89,10 +101,7 @@
   .opt button small { color: var(--muted); font-weight: 400; font-size: 12px; }
   .opt button[aria-pressed="true"] { border-color: #9fd3ff; background: #1d2a48; }
   .err { color: #ff8a80; min-height: 1em; margin: 8px 0 0; }
-  #people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  #people li { display: flex; align-items: center; gap: 8px; }
-  #people li span { flex: 1; overflow-wrap: anywhere; }
-  #people button, .reasons button { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+  .reasons button { min-height: 34px; padding: 4px 12px; font-size: 13px; }
   .reasons { display: flex; flex-wrap: wrap; gap: 6px; }
   .danger { background: #b3261e !important; border-color: #b3261e !important; box-shadow: none !important; }
   /* reactions fly over the video */
@@ -198,7 +207,7 @@
   <div class="bar">
     <button id="toLobby" class="ghost room-only" aria-label="К списку комнат">←</button>
     <span class="brand lobby-only">Вместе<i aria-hidden="true">❄</i></span>
-    <span id="roomName" class="room-only"></span>
+    <button id="roomName" class="room-only"></button>
     <span id="viewers" class="room-only" title="Сколько человек в комнате"></span>
     <span class="lobby-only" style="flex: 1"></span>
     <button id="install" class="ghost" hidden>Установить</button>
@@ -218,9 +227,17 @@
     <button id="newRoom">＋ Создать</button>
   </div>
   <div id="mineBox" hidden><h3>Моя комната</h3><ul id="mine" class="rooms"></ul></div>
-  <h3>Открытые комнаты</h3>
+  <div id="asksBox" hidden><h3>Хотят дружить</h3><ul id="asks" class="people"></ul></div>
+  <div id="friendRoomsBox" hidden><h3>У друзей</h3><ul id="friendRooms" class="rooms"></ul></div>
+  <div class="tabs"><button id="tabPub" aria-pressed="true"></button><button id="tabSites" aria-pressed="false"></button></div>
   <ul id="pub" class="rooms"></ul>
+  <div id="sitesBox" hidden>
+    <p class="note">Здесь смотрят прямо на других сайтах: каждый открывает страницу у себя в приложении, а пауза и перемотка общие.</p>
+    <ul id="sites" class="rooms"></ul>
+  </div>
+  <details><summary id="friendsTitle">👥 Мои друзья</summary><ul id="friends" class="people"></ul></details>
   <div class="nick"><span>Ваше имя</span><input id="nick" maxlength="30" aria-label="Ваше имя"></div>
+  <a id="adminLink" class="note" href="/admin" hidden>🛡 Страница администратора</a>
 </section>
 <main class="room-only">
   <div id="left">
@@ -266,11 +283,7 @@
     <div class="sheet-head"><b id="crTitle">Новая комната</b><button class="ghost close" aria-label="Закрыть">✕</button></div>
     <label for="crName">Название</label>
     <input id="crName" class="wide" maxlength="40" placeholder="Например: Кино с друзьями">
-    <label>Кто может зайти</label>
-    <div class="opt">
-      <button id="crPublic" aria-pressed="true">🌍 Открытая<small>видна всем в списке</small></button>
-      <button id="crPrivate" aria-pressed="false">🔒 Приватная<small>только по ссылке</small></button>
-    </div>
+    <p class="note" style="margin-top: 10px">🌍 Комната будет открытой: её увидят все в списке. Кто может зайти, меняется в самой комнате: нажмите на её название.</p>
     <button id="crGo" class="wide">Создать</button>
     <p id="crErr" class="err" role="alert"></p>
   </div>
@@ -282,13 +295,13 @@
       <label for="rsName">Название</label>
       <div class="row"><input id="rsName" maxlength="40"><button id="rsSave" class="ghost">Сохранить</button></div>
       <label>Кто может зайти</label>
-      <div class="opt"><button id="rsPublic">🌍 Открытая<small>видна всем в списке</small></button><button id="rsPrivate">🔒 Приватная<small>только по ссылке</small></button></div>
+      <div class="opt" id="rsAccess"></div>
       <label>Кто управляет видео</label>
       <div class="opt"><button id="rsAll">🎛 Все<small>пауза и перемотка у каждого</small></button><button id="rsHost">👑 Только я<small>остальные предлагают в очередь</small></button></div>
     </div>
     <h3>Участники</h3>
-    <ul id="people"></ul>
-    <div id="guestBox"><h3>Пожаловаться на комнату</h3><div class="reasons" id="reasons"></div></div>
+    <ul id="people" class="people"></ul>
+    <div id="guestBox"><h3>Пожаловаться на комнату</h3><div class="reasons" id="reasons"></div><p class="note">Администратор увидит название, видео, участников и последние сообщения чата.</p></div>
     <button id="rsClose" class="danger wide" style="margin-top: 20px">Закрыть комнату для всех</button>
   </div>
 </div>
@@ -481,17 +494,27 @@ $('joinBtn').onclick = () => { joined = true; apply(); };
 function connect() {
 const es = new EventSource(`/events?room=${room}&dev=${dev}&name=${encodeURIComponent(name)}`);
 // 404 or 403 closes the stream for good; network drops only reconnect.
-es.onerror = () => { if (es.readyState === EventSource.CLOSED) gate('Комната не найдена: её закрыли, ссылка устарела или вас из неё удалили.'); };
-es.addEventListener('me', (e) => { me = JSON.parse(e.data); if (mic) post('voice', { on: true }); }); // back after a network drop
+es.onerror = async () => {
+  if (es.readyState !== EventSource.CLOSED) return;
+  gate('Комната не найдена: её закрыли или ссылка устарела.');
+  // an EventSource does not tell why it was refused, a plain request does
+  const stop = new AbortController(), r = await fetch(es.url, { signal: stop.signal }).catch(() => null);
+  if (r && r.status === 403) $('gateMsg').textContent = await r.text();
+  stop.abort();
+};
+es.addEventListener('me', (e) => { me = JSON.parse(e.data); if (mic) post('voice', { on: true }); loadFriends(); }); // back after a network drop
+es.addEventListener('friends', () => loadFriends(true));
 es.addEventListener('kicked', () => { es.close(); gate('Хозяин удалил вас из комнаты.'); });
-es.addEventListener('closed', () => { es.close(); gate('Хозяин закрыл комнату.'); });
+es.addEventListener('closed', (e) => { es.close(); gate(JSON.parse(e.data).text); });
 es.addEventListener('state', (e) => {
+  const first = !st;
   st = JSON.parse(e.data); stAt = performance.now();
   $('viewers').textContent = st.viewers > 1 ? `👥 ${st.viewers}` : "👤 1";
-  $('roomName').textContent = st.name; document.title = st.name + ' · Вместе';
+  $('roomName').textContent = `${ACCESS[st.access][0]} ${st.name}`; document.title = st.name + ' · Вместе';
   $('stage').classList.toggle('empty', !st.video);
   $('open').hidden = !canControl();
   if (st.video) info(st.video.title);
+  else if (first && me.owner && st.access === 'open') info('🌍 Комната открыта: её видят все. Чтобы это изменить, нажмите на её название вверху.');
   if (pendingShare) { pendingShare = false; shareIn($('url').value); }
   renderQueue(); renderVoice(); syncVoice();
   if (sheet === $('roomSheet')) renderRoomSheet();
@@ -645,15 +668,68 @@ function fly(e) {
 // --- room sheet: settings for the owner, people, reports ---
 const REASONS = ['Спам', 'Оскорбления', '18+', 'Авторские права', 'Другое'];
 const press = (b, on) => b.setAttribute('aria-pressed', on);
+const ACCESS = {
+  open: ['🌍', 'Открытая', 'видна всем в списке'],
+  friends: ['👥', 'Только друзья', 'видна и открыта вашим друзьям'],
+  link: ['🔗', 'По ссылке', 'в списке не видна'],
+  locked: ['🔒', 'Вход закрыт', 'новых людей не пускает'],
+};
+$('rsAccess').append(...Object.entries(ACCESS).map(([k, [icon, title, hint]]) => {
+  const b = el('button', `${icon} ${title}`);
+  b.dataset.k = k; b.append(el('small', hint));
+  b.onclick = () => settings({ access: k });
+  return b;
+}));
+
+// --- friends: ask someone in the room, they agree; then "only friends" rooms let them in ---
+let fr = { friends: [], asks: [], sent: [] };
+const has = (list, id) => list.some((x) => x.id === id);
+async function loadFriends(news) {
+  const r = await fetch('/api/friends', { method: 'POST', body: JSON.stringify({ dev }) }).catch(() => null);
+  if (!r || !r.ok) return;
+  const was = fr; fr = await r.json();
+  if (news) {
+    const ask = fr.asks.find((x) => !has(was.asks, x.id)), pal = fr.friends.find((x) => !has(was.friends, x.id));
+    if (ask) info(`👥 ${ask.name} хочет дружить: нажмите «⋯», чтобы ответить`);
+    else if (pal) info(`👥 Теперь вы друзья: ${pal.name}`);
+  }
+  if (sheet === $('roomSheet')) renderRoomSheet();
+  if (!inRoom) renderFriends();
+}
+async function befriend(id, on) {
+  const r = await fetch('/api/friend', { method: 'POST', body: JSON.stringify({ dev, name, id, on }) }).catch(() => null);
+  if (!r || !r.ok) info(r ? await r.text() : 'Нет связи с сервером');
+  loadFriends();
+}
+function btn(text, label, onclick) {
+  const b = el('button', text, 'ghost');
+  if (label) b.setAttribute('aria-label', label);
+  b.onclick = onclick;
+  return b;
+}
+const answer = (p) => [btn('Принять', `Принять дружбу: ${p.name}`, () => befriend(p.id, true)), btn('✕', `Отклонить: ${p.name}`, () => befriend(p.id, false))];
+function renderFriends() {
+  const row = (p, ...b) => { const li = el('li', ''); li.append(el('span', p.name), ...b); return li; };
+  $('asksBox').hidden = !fr.asks.length;
+  $('asks').replaceChildren(...fr.asks.map((p) => row(p, ...answer(p))));
+  $('friendsTitle').textContent = `👥 Мои друзья: ${fr.friends.length}`;
+  $('friends').replaceChildren(...(fr.friends.length
+    ? fr.friends.map((p) => row(p, btn('Убрать', `Убрать из друзей: ${p.name}`, () => { if (confirm(`Убрать из друзей: ${p.name}?`)) befriend(p.id, false); })))
+    : [el('li', 'Пока никого. В комнате нажмите «⋯» и «＋ В друзья» рядом с участником.', 'note')]));
+}
 function renderRoomSheet() {
   $('rsTitle').textContent = st.name;
   $('ownerBox').hidden = $('rsClose').hidden = !me.owner;
   $('guestBox').hidden = me.owner;
-  press($('rsPublic'), st.public); press($('rsPrivate'), !st.public);
+  for (const b of $('rsAccess').children) press(b, b.dataset.k === st.access);
   press($('rsAll'), st.remote !== 'host'); press($('rsHost'), st.remote === 'host');
   $('people').replaceChildren(...st.people.map((p) => {
     const li = el('li', '');
-    li.append(el('span', p.name + (p.id === st.owner ? ' 👑' : '') + (p.voice ? ' 🎙' : '') + (p.id === me.id ? ' (вы)' : '')));
+    const pal = has(fr.friends, p.id);
+    li.append(el('span', p.name + (p.id === st.owner ? ' 👑' : '') + (p.voice ? ' 🎙' : '') + (pal ? ' 👥' : '') + (p.id === me.id ? ' (вы)' : '')));
+    if (has(fr.asks, p.id)) li.append(...answer(p));
+    else if (fr.sent.includes(p.id)) li.append(el('small', 'запрос отправлен', 'note'));
+    else if (p.id !== me.id && !pal) li.append(btn('＋ В друзья', `Добавить в друзья: ${p.name}`, () => befriend(p.id, true)));
     if (me.owner && p.id !== me.id) {
       const k = el('button', 'Выгнать', 'ghost');
       k.onclick = () => { if (confirm(`Выгнать ${p.name}? Вернуться в комнату он не сможет.`)) post('kick', { id: p.id }); };
@@ -662,11 +738,9 @@ function renderRoomSheet() {
     return li;
   }));
 }
-$('roomMenu').onclick = () => { if (!st) return; $('rsName').value = st.name; renderRoomSheet(); openSheet($('roomSheet')); };
+$('roomMenu').onclick = $('roomName').onclick = () => { if (!st) return; $('rsName').value = st.name; renderRoomSheet(); openSheet($('roomSheet')); };
 const settings = (b) => post('settings', b);
 $('rsSave').onclick = () => settings({ roomName: $('rsName').value });
-$('rsPublic').onclick = () => settings({ public: true });
-$('rsPrivate').onclick = () => settings({ public: false });
 $('rsAll').onclick = () => settings({ remote: 'all' });
 $('rsHost').onclick = () => settings({ remote: 'host' });
 $('rsClose').onclick = () => { if (confirm('Закрыть комнату? Все участники выйдут из неё.')) post('close', {}).then(() => { location.href = '/'; }); };
@@ -684,11 +758,21 @@ async function refreshLobby() {
   $('mineBox').hidden = !d.mine.length;
   $('mine').replaceChildren(...d.mine.map(card));
   $('pub').replaceChildren(...d.public.map(card));
+  $('sites').replaceChildren(...d.sites.map(card));
+  $('friendRoomsBox').hidden = !d.friends.length;
+  $('friendRooms').replaceChildren(...d.friends.map(card));
+  $('tabPub').textContent = `🎬 Видео · ${d.public.length}`; $('tabSites').textContent = `🌐 Сайты · ${d.sites.length}`;
 }
+function tab(sites) {
+  $('pub').hidden = sites; $('sitesBox').hidden = !sites;
+  press($('tabPub'), !sites); press($('tabSites'), sites);
+}
+$('tabPub').onclick = () => tab(false);
+$('tabSites').onclick = () => tab(true);
 function card(c) {
   const b = document.createElement('button'), li = document.createElement('li');
   b.append(el('b', c.name), el('span', `👥 ${c.viewers}`, 'n'),
-    el('small', (c.title ? '▶ ' + c.title : 'Пока ничего не смотрят') + (c.remote === 'host' ? ' · 👑 пульт у хозяина' : '') + (c.public ? '' : ' · 🔒 приватная')));
+    el('small', (c.title ? '▶ ' + c.title : 'Пока ничего не смотрят') + (c.remote === 'host' ? ' · 👑 пульт у хозяина' : '') + (c.access === 'open' ? '' : ` · ${ACCESS[c.access][0]} ${ACCESS[c.access][1].toLowerCase()}`)));
   b.onclick = () => { location.href = '/#' + c.room; };
   li.append(b);
   return li;
@@ -696,12 +780,9 @@ function card(c) {
 let searchT;
 $('search').oninput = () => { clearTimeout(searchT); searchT = setTimeout(refreshLobby, 300); };
 $('nick').onchange = () => { const v = $('nick').value.trim().slice(0, 30); if (v) name = localStorage.name = v; $('nick').value = name; };
-let crPublic = true;
-$('crPublic').onclick = () => { crPublic = true; press($('crPublic'), true); press($('crPrivate'), false); };
-$('crPrivate').onclick = () => { crPublic = false; press($('crPublic'), false); press($('crPrivate'), true); };
 $('newRoom').onclick = () => { $('crErr').textContent = ''; openSheet($('creator')); };
-async function createRoom(roomName, isPublic) {
-  const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ dev, name: roomName, public: isPublic }) }).catch(() => null);
+async function createRoom(roomName, access) {
+  const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ dev, name: roomName, access }) }).catch(() => null);
   if (r && r.status === 409) { // this device already has a room
     const d = await r.json();
     if (sessionStorage.share) return location.href = '/#' + d.room; // a shared link goes into it
@@ -711,12 +792,12 @@ async function createRoom(roomName, isPublic) {
   sheet = null; // the new page replaces this one; no Back step to undo
   location.href = '/#' + (await r.json()).room;
 }
-$('crGo').onclick = () => createRoom($('crName').value.trim() || `Комната: ${name}`, crPublic);
+$('crGo').onclick = () => createRoom($('crName').value.trim() || `Комната: ${name}`, 'open');
 
 const inRoom = /^[a-z0-9]{4,16}$/i.test(room);
 document.body.classList.add(inRoom ? 'room' : 'lobby');
 if (inRoom) connect();
-else { $('nick').value = name; refreshLobby(); setInterval(refreshLobby, 8000); }
+else { $('nick').value = name; $('adminLink').hidden = !localStorage.admin; renderFriends(); loadFriends(); refreshLobby(); setInterval(refreshLobby, 8000); }
 addEventListener('hashchange', () => location.reload()); // an invite link opened in the same tab
 
 // Android Chrome offers installation; show our own button for it.
@@ -747,10 +828,10 @@ async function openAsSite(url) {
 }
 $('siteOpen').onclick = () => canSite() ? Android.openSite(st.video.site) : window.open(st.video.site, '_blank', 'noopener');
 // The Android app hands over links shared from YouTube and other apps; they wait until the room is connected.
-// From the lobby a private room is made for them first.
+// From the lobby a room by link is made for them first: sharing a video must not show it to strangers.
 let pendingShare = false;
 window.shareIn = (link) => {
-  if (!inRoom) { sessionStorage.share = link; return createRoom(`Комната: ${name}`, false); }
+  if (!inRoom) { sessionStorage.share = link; return createRoom(`Комната: ${name}`, 'link'); }
   $('url').value = link;
   if (!st) pendingShare = true;
   else if (canControl()) $('open').click();
@@ -761,6 +842,8 @@ $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('open').c
 
 $('share').onclick = async () => {
   const link = location.href;
+  if (st && st.access === 'friends') info('Сейчас сюда могут зайти только друзья хозяина');
+  if (st && st.access === 'locked') info('Вход в комнату закрыт: по ссылке никто не зайдёт, пока хозяин его не откроет');
   if (window.Android) return Android.share(link); // the Android app's share sheet
   if (navigator.share) return navigator.share({ title: 'Смотрим вместе', url: link }).catch(() => {});
   await navigator.clipboard.writeText(link);

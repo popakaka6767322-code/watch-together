@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Вместе · администратор</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  body { margin: 0 auto; max-width: 760px; padding: 12px 12px 40px; font: 15px/1.45 system-ui, sans-serif; background: #0f1115; color: #e9ecf1; }
+  h1 { font-size: 20px; margin: 8px 0; } h2 { font-size: 17px; margin: 24px 0 8px; }
+  a { color: #9fd3ff; } small, .muted { color: #9aa3b2; }
+  .card { background: #161c2b; border: 1px solid #2a3550; border-radius: 14px; padding: 12px; margin-bottom: 10px; overflow-wrap: anywhere; }
+  .card p { margin: 4px 0; } .chat { border-left: 3px solid #2a3550; padding-left: 10px; margin: 8px 0; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; } .row span { flex: 1; min-width: 120px; }
+  input, button { font: inherit; min-height: 44px; border-radius: 12px; border: 1px solid #2a3550; background: #161c2b; color: inherit; padding: 8px 14px; }
+  input { flex: 1; min-width: 0; } button { cursor: pointer; font-weight: 600; } button.bad { background: #b3261e; border-color: #b3261e; color: #fff; }
+  #err { color: #ff8a80; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<h1>🛡 Страница администратора</h1>
+<p><a href="/">← К комнатам</a></p>
+<form id="login" class="row"><input id="key" type="password" autocomplete="current-password" placeholder="Ключ администратора" aria-label="Ключ администратора"><button>Войти</button></form>
+<p id="err" role="alert"></p>
+<div id="panel" hidden>
+  <h2 id="repTitle"></h2><div id="reports"></div>
+  <h2 id="roomTitle"></h2><div id="rooms"></div>
+  <h2>Заблокированные сайты</h2>
+  <form id="blockForm" class="row"><input id="host" placeholder="example.com" aria-label="Адрес сайта" autocapitalize="none"><button>Заблокировать</button></form>
+  <div id="sites"></div>
+  <h2>Заблокированные люди</h2><div id="banned"></div>
+  <div class="row"><button id="refresh">Обновить</button><button id="logout">Выйти</button></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text || '', className: cls || '' });
+const btn = (text, bad, onclick) => { const b = el('button', text, bad ? 'bad' : ''); b.type = 'button'; b.onclick = onclick; return b; };
+const row = (text, ...b) => { const d = el('div', '', 'row'); d.append(el('span', text), ...b); return d; };
+const when = (t) => new Date(t).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const access = { open: 'открытая', friends: 'только друзья', link: 'по ссылке', locked: 'вход закрыт' };
+async function call(body) {
+  $('err').textContent = '';
+  const r = await fetch('/api/admin', { method: 'POST', headers: { 'X-Admin-Key': localStorage.admin }, body: JSON.stringify(body) }).catch(() => null);
+  if (!r) return $('err').textContent = 'Нет связи с сервером';
+  if (!r.ok) {
+    $('err').textContent = await r.text();
+    if (r.status === 403) { delete localStorage.admin; show(false); }
+    return;
+  }
+  show(true); render(await r.json());
+}
+function show(on) { $('panel').hidden = !on; $('login').hidden = on; }
+const ask = (text, body) => () => { if (confirm(text)) call(body); };
+function video(x) {
+  const p = el('p', x.title ? '▶ ' : 'Ничего не смотрят');
+  if (x.page) p.append(Object.assign(el('a', x.title), { href: x.page, target: '_blank', rel: 'noopener noreferrer' }));
+  return p;
+}
+const people = (list, bans) => list.map((p) => row(p.name + (p.owner ? ' 👑' : ''), bans.has(p.id) ? el('small', 'заблокирован') : btn('Заблокировать', false,
+  ask(`Заблокировать: ${p.name}? Войти в любую комнату с этого устройства больше не получится.`, { do: 'ban', id: p.id, name: p.name }))));
+function render(d) {
+  const bans = new Set(d.banned.map((b) => b.id)), live = new Set(d.rooms.map((r) => r.room));
+  const fill = (id, list, empty) => $(id).replaceChildren(...(list.length ? list : [el('p', empty, 'muted')]));
+  const close = (r) => btn('Закрыть комнату', true, ask(`Закрыть комнату «${r.name}» для всех?`, { do: 'close', room: r.room }));
+  $('repTitle').textContent = `Жалобы: ${d.reports.length}`;
+  fill('reports', d.reports.map((r) => {
+    const c = el('div', '', 'card'), chat = el('div', '', 'chat');
+    chat.append(...r.chat.map((m) => el('p', `${m.name}: ${m.text}`)));
+    c.append(el('b', r.reason), el('p', `«${r.name}» · ${access[r.access]} · ${when(r.at)}`, 'muted'), video(r));
+    if (r.chat.length) c.append(el('small', 'Последние сообщения в чате'), chat);
+    c.append(el('small', 'Кто был в комнате'), ...people(r.people, bans));
+    const end = el('div', '', 'row');
+    if (live.has(r.room)) end.append(close(r));
+    end.append(btn('Разобрано', false, () => call({ do: 'done', id: r.id })));
+    c.append(end);
+    return c;
+  }), 'Жалоб нет');
+  $('roomTitle').textContent = `Комнаты: ${d.rooms.length} из ${d.total}`;
+  fill('rooms', d.rooms.map((r) => {
+    const c = el('div', '', 'card');
+    c.append(el('b', r.name), el('p', `${access[r.access]}${r.reports ? ` · жалоб: ${r.reports}` : ''}${r.hidden ? ' · скрыта из списка' : ''}`, 'muted'), video(r), ...people(r.people, bans));
+    const end = el('div', '', 'row'); end.append(close(r)); c.append(end);
+    return c;
+  }), 'Открытых комнат нет. Приватные здесь появляются, только если на них пожаловались.');
+  fill('sites', d.sites.map((h) => row(h, btn('Разблокировать', false, () => call({ do: 'unblock', host: h })))), 'Нет');
+  fill('banned', d.banned.map((b) => row(`${b.name} · ${when(b.at)}`, btn('Разблокировать', false, () => call({ do: 'unban', id: b.id })))), 'Нет');
+}
+$('login').onsubmit = (e) => { e.preventDefault(); localStorage.admin = $('key').value.trim(); $('key').value = ''; call({}); };
+$('blockForm').onsubmit = (e) => { e.preventDefault(); const host = $('host').value.trim(); if (host && confirm(`Заблокировать сайт ${host}? Комнаты, где его смотрят, закроются.`)) { $('host').value = ''; call({ do: 'block', host }); } };
+$('refresh').onclick = () => call({});
+$('logout').onclick = () => { delete localStorage.admin; show(false); };
+if (localStorage.admin) call({});
+</script>
+</body>
+</html>

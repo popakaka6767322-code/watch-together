@@ -14,7 +14,8 @@ const PORT = process.env.PORT || 3000;
 const SECRET = process.env.PROXY_SECRET || crypto.randomBytes(32).toString('hex');
 const ALLOW_PRIVATE = process.env.ALLOW_PRIVATE === '1'; // local testing only
 const read = (f) => fs.readFileSync(path.join(__dirname, 'public', f));
-const INDEX = read('index.html');
+const INDEX = read('index.html'), ADMIN = read('admin.html');
+const ADMIN_KEY = process.env.ADMIN_KEY; // opens /admin; without it the page does not exist
 const STATIC = {
   '/manifest.webmanifest': ['application/manifest+json', read('manifest.webmanifest')],
   '/icon-192.png': ['image/png', read('icon-192.png')],
@@ -158,7 +159,40 @@ async function youtube(id) {
   return { youtube: id, title: title || 'YouTube', page: `https://www.youtube.com/watch?v=${id}` };
 }
 
-// --- rooms: anyone may create a few; public ones are listed in the lobby ---
+// --- what must survive a restart: friends, server-wide bans, blocked sites, reports ---
+// People are kept by pid (a hash), never by their secret device id.
+// shortcut: one JSON file rewritten on every change; move to SQLite past a few thousand people.
+const DB_FILE = process.env.DATA_DIR && path.join(process.env.DATA_DIR, 'db.json');
+const db = { users: {}, banned: {}, sites: [], reports: [] };
+if (DB_FILE && fs.existsSync(DB_FILE)) {
+  try { Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) {
+    console.error('db.json is damaged, kept as db.json.bad', e);
+    fs.renameSync(DB_FILE, DB_FILE + '.bad');
+  }
+}
+function save() {
+  if (!DB_FILE) return;
+  try { // write aside, then swap, so a crash cannot leave half a file
+    fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db));
+    fs.renameSync(DB_FILE + '.tmp', DB_FILE);
+  } catch (e) { console.error('cannot save db.json', e); }
+}
+const isBanned = (dev) => !!db.banned[pidOf(dev)];
+const BANNED = 'Вас заблокировал администратор';
+const isPid = (id) => /^[0-9a-f]{10}$/.test(id || '');
+const userOf = (pid, name) => {
+  const u = db.users[pid] || (db.users[pid] = { name: 'Гость', friends: [], asks: [] });
+  if (name) u.name = name;
+  return u;
+};
+const areFriends = (a, b) => !!db.users[a] && db.users[a].friends.includes(b);
+function siteBlocked(url) {
+  let host;
+  try { host = new URL(url).hostname; } catch { return false; }
+  return db.sites.some((x) => host === x || host.endsWith('.' + x));
+}
+
+// --- rooms: anyone may create one; open ones are listed in the lobby ---
 // A device is a random id kept in the browser (localStorage.dev); it is never shown to others,
 // only its hash (pid). Owner rights, votes, kicks and limits hang on it.
 const MAX_ROOMS = 50, MAX_PER_IP = 10, REPORTS_TO_HIDE = 3;
@@ -178,6 +212,8 @@ function iceServers(pid) {
   return list;
 }
 const EMOJI = ['😂', '🔥', '❤️', '😱', '👏', '❄️'];
+// Who may enter: anyone (and listed), the owner's friends, anyone with the link, or nobody new.
+const ACCESS = ['open', 'friends', 'link', 'locked'];
 const REASONS = ['Спам', 'Оскорбления', '18+', 'Авторские права', 'Другое'];
 const pidOf = (dev) => crypto.createHash('sha256').update('wt:' + dev).digest('hex').slice(0, 10);
 const devOf = (body) => (/^[a-f0-9]{32}$/.test(body.dev || '') ? body.dev : null);
@@ -195,6 +231,7 @@ const fail = (code, msg) => Object.assign(new Error(msg), { code });
 function create(body, ip, res) {
   const dev = devOf(body);
   if (!dev) return send(res, 400, 'Обновите страницу');
+  if (isBanned(dev)) return send(res, 403, BANNED);
   const all = [...rooms.values()];
   const [mineId, mine] = [...rooms].find(([, r]) => r.owner === dev) || [];
   if (mine) { // one room per device; the client may go there instead
@@ -204,14 +241,30 @@ function create(body, ip, res) {
   if (rooms.size >= MAX_ROOMS || all.filter((r) => r.ip === ip).length >= MAX_PER_IP) return send(res, 429, 'Сервер переполнен, попробуйте позже');
   const id = crypto.randomBytes(6).toString('hex');
   rooms.set(id, {
-    name: clean(body.name, 40) || 'Комната', public: !!body.public, remote: 'all', owner: dev, ip,
+    name: clean(body.name, 40) || 'Комната', access: ACCESS.includes(body.access) ? body.access : 'open', remote: 'all', owner: dev, ip,
     video: null, playing: false, time: 0, at: Date.now(), v: 0,
     chat: [], clients: new Set(), queue: [], qid: 0, banned: new Set(), reports: new Set(), last: new Map(),
+    members: new Set(), // let in already: a restricted room still takes them back after a network drop
   });
   reap(id);
   json(res, { room: id });
 }
 
+// Why this device may not be in the room, or null if it may.
+function refusal(r, dev) {
+  if (isBanned(dev)) return BANNED;
+  if (r.banned.has(dev)) return 'Вас удалили из этой комнаты';
+  if (dev === r.owner || r.members.has(dev) || r.access === 'open' || r.access === 'link') return null;
+  if (r.access === 'friends') return areFriends(pidOf(r.owner), pidOf(dev)) ? null : 'Хозяин пускает только своих друзей';
+  return 'Хозяин закрыл вход: новых людей комната не принимает';
+}
+function closeRoom(id, text) {
+  const r = rooms.get(id);
+  if (!r) return;
+  broadcast(r, 'closed', { text });
+  for (const c of r.clients) c.end();
+  rooms.delete(id);
+}
 const now = (r) => (r.playing ? r.time + (Date.now() - r.at) / 1000 : r.time);
 const ownerHere = (r) => [...r.clients].some((c) => c.dev === r.owner);
 const people = (r) => {
@@ -221,7 +274,7 @@ const people = (r) => {
 };
 const inVoice = (r) => new Set([...r.clients].filter((c) => c.voice).map((c) => c.pid));
 const state = (r) => ({
-  name: r.name, public: r.public, remote: r.remote, owner: pidOf(r.owner), ownerHere: ownerHere(r),
+  name: r.name, access: r.access, remote: r.remote, owner: pidOf(r.owner), ownerHere: ownerHere(r),
   video: r.video, playing: r.playing, time: now(r), viewers: people(r).length, people: people(r),
 });
 const votes = (q) => q.votes.size;
@@ -237,9 +290,12 @@ function events(req, res, id, q) {
   const r = rooms.get(id), dev = devOf({ dev: q.get('dev') });
   if (!r) return send(res, 404, 'Комната не найдена');
   if (!dev) return send(res, 400, 'Обновите страницу');
-  if (r.banned.has(dev)) return send(res, 403, 'Вас удалили из этой комнаты');
+  const no = refusal(r, dev);
+  if (no) return send(res, 403, no);
+  r.members.add(dev);
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   Object.assign(res, { dev, pid: pidOf(dev), name: clean(q.get('name'), 30) || 'Гость' });
+  if (db.users[res.pid] && db.users[res.pid].name !== res.name) { userOf(res.pid, res.name); save(); } // friends see the current name
   r.clients.add(res);
   res.write(`event: me\ndata: ${JSON.stringify({ id: res.pid, owner: dev === r.owner, ice: iceServers(res.pid) })}\n\n`);
   res.write(`event: chat\ndata: ${JSON.stringify(r.chat)}\n\n`);
@@ -259,6 +315,7 @@ function events(req, res, id, q) {
 // Puts a video into the room: a YouTube id, a "site" page (sync only) or whatever yt-dlp finds.
 async function loadInto(r, url, site) {
   let video;
+  if (siteBlocked(url)) throw fail(403, 'Этот сайт заблокирован администратором');
   if (site) { // "any site" mode: everyone opens the page in the app; the server only keeps the room in sync
     let host;
     try { host = new URL(url).hostname; } catch {}
@@ -298,23 +355,101 @@ function tooFast(r, key, ms) {
   return false;
 }
 
+// --- friends: one asks, the other agrees; only someone in the same room can be asked, so ids cannot be spammed ---
+function tellFriends(...pids) {
+  for (const r of rooms.values()) for (const c of r.clients) if (pids.includes(c.pid) && !c.writableEnded) c.write('event: friends\ndata: {}\n\n');
+}
+function friend(body, dev, res) {
+  const my = pidOf(dev), id = body.id, without = (list, x) => list.filter((y) => y !== x);
+  if (!isPid(id) || id === my) return send(res, 400, 'bad id');
+  const me = db.users[my], them = db.users[id];
+  if (!body.on) { // unfriend, refuse a request or take back one's own
+    if (me) { me.friends = without(me.friends, id); me.asks = without(me.asks, id); }
+    if (them) { them.friends = without(them.friends, my); them.asks = without(them.asks, my); }
+  } else if (areFriends(my, id)) return send(res, 204);
+  else if (me && me.asks.includes(id)) {
+    if (me.friends.length >= 200 || them.friends.length >= 200) return send(res, 429, 'Слишком много друзей');
+    me.asks = without(me.asks, id); me.friends.push(id); them.friends.push(my);
+  } else {
+    const them = [...rooms.values()].filter((r) => [...r.clients].some((c) => c.dev === dev)).flatMap((r) => [...r.clients]).find((c) => c.pid === id);
+    if (!them) return send(res, 403, 'В друзья можно добавить того, кто сейчас с вами в комнате');
+    const u = userOf(id, them.name);
+    if (u.asks.length >= 50) return send(res, 429, 'У этого человека слишком много запросов');
+    userOf(my, clean(body.name, 30));
+    if (!u.asks.includes(my)) u.asks.push(my);
+  }
+  save();
+  tellFriends(my, id);
+  send(res, 204);
+}
+function friendsOf(pid) {
+  const u = db.users[pid] || { friends: [], asks: [] }, view = (id) => ({ id, name: (db.users[id] || {}).name || 'Гость' });
+  return { friends: u.friends.map(view), asks: u.asks.map(view), sent: Object.keys(db.users).filter((id) => db.users[id].asks.includes(pid)) };
+}
+
+// --- /admin: reports, open rooms, bans, blocked sites ---
+const digest = (x) => crypto.createHash('sha256').update(String(x)).digest();
+function admin(req, body, res) {
+  if (!ADMIN_KEY) return send(res, 404, 'not found');
+  if (!crypto.timingSafeEqual(digest(req.headers['x-admin-key'] || ''), digest(ADMIN_KEY))) return send(res, 403, 'Неверный ключ');
+  if (body.do === 'close') closeRoom(body.room, 'Комнату закрыл администратор.');
+  else if (body.do === 'ban') {
+    if (!isPid(body.id)) return send(res, 400, 'bad id');
+    db.banned[body.id] = { name: clean(body.name, 30) || 'Гость', at: Date.now() };
+    for (const [id, r] of [...rooms]) {
+      if (pidOf(r.owner) === body.id) closeRoom(id, 'Комнату закрыл администратор.');
+      else for (const c of r.clients) if (c.pid === body.id) { r.clients.delete(c); c.end(`event: closed\ndata: ${JSON.stringify({ text: BANNED })}\n\n`); }
+    }
+  } else if (body.do === 'unban') delete db.banned[body.id];
+  else if (body.do === 'block') {
+    let host;
+    try { host = new URL(/^https?:/i.test(body.host) ? body.host : 'https://' + body.host).hostname.replace(/^www\./, ''); } catch {}
+    if (!host || !host.includes('.')) return send(res, 400, 'Нужен адрес сайта, например example.com');
+    if (!db.sites.includes(host)) db.sites.push(host);
+    for (const [id, r] of [...rooms]) if (r.video && siteBlocked(r.video.page)) closeRoom(id, 'Комнату закрыл администратор: этот сайт заблокирован.');
+  } else if (body.do === 'unblock') db.sites = db.sites.filter((x) => x !== body.host);
+  else if (body.do === 'done') { // looked into: the room, if still there, is listed again
+    const rep = db.reports.find((x) => x.id === body.id), r = rep && rooms.get(rep.room);
+    if (r) { r.hidden = false; r.reports.clear(); }
+    if (rep) db.reports = db.reports.filter((x) => x.room !== rep.room);
+  }
+  if (body.do) save();
+  const shown = [...rooms].filter(([, r]) => r.access === 'open' || r.reports.size); // private rooms stay private unless someone complains
+  json(res, {
+    total: rooms.size, reports: db.reports, sites: db.sites,
+    banned: Object.entries(db.banned).map(([id, b]) => ({ id, ...b })).sort((a, b) => b.at - a.at),
+    rooms: shown.map(([id, r]) => ({ room: id, name: r.name, access: r.access, hidden: !!r.hidden, reports: r.reports.size, title: r.video && r.video.title, page: r.video && r.video.page, people: peopleFor(r) })),
+  });
+}
+const peopleFor = (r) => people(r).map((p) => ({ id: p.id, name: p.name, owner: p.id === pidOf(r.owner) }));
+
 async function api(action, body, ip, res) {
   if (action === 'create') return create(body, ip, res);
   const dev = devOf(body);
-  if (action === 'rooms') { // the lobby: public rooms with viewers, and this device's own rooms
+  if (action === 'friends' || action === 'friend') {
+    if (!dev) return send(res, 400, 'Обновите страницу');
+    if (isBanned(dev)) return send(res, 403, BANNED);
+    return action === 'friend' ? friend(body, dev, res) : json(res, friendsOf(pidOf(dev)));
+  }
+  if (action === 'rooms') { // the lobby: open rooms with viewers, friends' rooms, and this device's own
     const q = String(body.q || '').toLowerCase().trim().slice(0, 50);
-    const card = ([id, r]) => ({ room: id, name: r.name, viewers: people(r).length, title: r.video ? r.video.title : null, remote: r.remote, public: r.public });
-    const all = [...rooms];
+    const card = ([id, r]) => ({ room: id, name: r.name, viewers: people(r).length, title: r.video ? r.video.title : null, remote: r.remote, access: r.access });
+    const all = [...rooms], me = dev && pidOf(dev);
+    const list = (f) => all.filter(([, r]) => r.clients.size && f(r)).map(card).sort((a, b) => b.viewers - a.viewers);
+    const open = (r) => r.access === 'open' && !r.hidden && (!q || `${r.name} ${r.video ? r.video.title : ''}`.toLowerCase().includes(q));
+    const onSite = (r) => !!(r.video && r.video.site); // everyone watches on the film's own site
     return json(res, {
-      public: all.filter(([, r]) => r.public && !r.hidden && r.clients.size && (!q || `${r.name} ${r.video ? r.video.title : ''}`.toLowerCase().includes(q)))
-        .map(card).sort((a, b) => b.viewers - a.viewers).slice(0, 50),
+      public: list((r) => open(r) && !onSite(r)),
+      sites: list((r) => open(r) && onSite(r)),
+      friends: me ? list((r) => (r.access === 'open' || r.access === 'friends') && areFriends(pidOf(r.owner), me)) : [],
       mine: dev ? all.filter(([, r]) => r.owner === dev).map(card) : [],
     });
   }
   const r = rooms.get(body.room);
   if (!r) return send(res, 404, 'Комната не найдена');
   if (!dev) return send(res, 400, 'Обновите страницу');
-  if (r.banned.has(dev)) return send(res, 403, 'Вас удалили из этой комнаты');
+  const no = refusal(r, dev);
+  if (no) return send(res, 403, no);
   const owner = dev === r.owner;
   // "remote with the owner": only the owner controls playback, unless the owner has left
   const control = owner || r.remote === 'all' || !ownerHere(r);
@@ -360,20 +495,29 @@ async function api(action, body, ip, res) {
   } else if (action === 'settings') {
     if (ownerOnly()) return;
     if (body.roomName !== undefined) r.name = clean(body.roomName, 40) || r.name; // body.name is the sender's nickname
-    if (body.public !== undefined) r.public = !!body.public;
+    if (ACCESS.includes(body.access) && body.access !== r.access) {
+      r.access = body.access;
+      r.members = new Set([...r.clients].map((c) => c.dev)); // those inside stay; earlier visitors have to qualify again
+    }
     if (body.remote === 'all' || body.remote === 'host') r.remote = body.remote;
   } else if (action === 'kick') {
     if (ownerOnly()) return;
     for (const c of r.clients) if (c.pid === body.id && c.dev !== r.owner) { r.banned.add(c.dev); r.clients.delete(c); c.end('event: kicked\ndata: {}\n\n'); }
   } else if (action === 'close') {
     if (ownerOnly()) return;
-    broadcast(r, 'closed', {});
-    for (const c of r.clients) c.end();
-    rooms.delete(body.room);
+    closeRoom(body.room, 'Хозяин закрыл комнату.');
     return send(res, 204);
   } else if (action === 'report') {
     if (!REASONS.includes(body.reason)) return send(res, 400, 'bad reason');
+    if (![...r.clients].some((c) => c.dev === dev)) return send(res, 403, 'Пожаловаться можно, пока вы в комнате');
+    if (r.reports.has(dev)) return send(res, 204); // one per person and room
     r.reports.add(dev);
+    db.reports.unshift({
+      id: crypto.randomBytes(6).toString('hex'), at: Date.now(), room: body.room, name: r.name, reason: body.reason, access: r.access,
+      title: r.video && r.video.title, page: r.video && r.video.page, people: peopleFor(r), chat: r.chat.slice(-10),
+    });
+    db.reports.length = Math.min(db.reports.length, 200);
+    save();
     console.log('REPORT', JSON.stringify({ room: body.room, reason: body.reason, name: r.name, video: r.video && r.video.page, reports: r.reports.size }));
     if (r.reports.size >= REPORTS_TO_HIDE) r.hidden = true; // off the public list; the link still works
     return send(res, 204);
@@ -429,6 +573,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(INDEX);
     }
+    if (req.method === 'GET' && u.pathname === '/admin' && ADMIN_KEY) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+      return res.end(ADMIN);
+    }
     if (req.method === 'GET' && STATIC[u.pathname]) {
       res.writeHead(200, { 'Content-Type': STATIC[u.pathname][0], 'Cache-Control': 'max-age=86400' });
       return res.end(STATIC[u.pathname][1]);
@@ -440,6 +588,7 @@ const server = http.createServer(async (req, res) => {
       try { body = await readJson(req); } catch { return send(res, 400, 'bad json'); }
       // Caddy in front sets X-Forwarded-For to the real client and drops any the client sent
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
+      if (u.pathname === '/api/admin') return admin(req, body || {}, res);
       return await api(u.pathname.slice(5), body || {}, ip, res);
     }
     send(res, 404, 'not found');

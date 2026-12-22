@@ -11,13 +11,14 @@ DOMAIN=${1:-$IP.sslip.io}
 # secrets are created once and kept across updates
 grep -q '^PROXY_SECRET=' .env 2>/dev/null || echo "PROXY_SECRET=$(openssl rand -hex 32)" >> .env
 grep -q '^TURN_SECRET=' .env || echo "TURN_SECRET=$(openssl rand -hex 32)" >> .env
+grep -q '^ADMIN_KEY=' .env || echo "ADMIN_KEY=$(openssl rand -hex 10)" >> .env
 sed -i '/^TURN_HOST=/d' .env && echo "TURN_HOST=$DOMAIN" >> .env
 TURN_SECRET=$(sed -n 's/^TURN_SECRET=//p' .env)
 
 docker network create wt 2>/dev/null || true
 docker build -t watch-together .
 docker rm -f wt-app wt-caddy wt-turn 2>/dev/null || true
-docker run -d --name wt-app --network wt --restart unless-stopped --env-file .env watch-together
+docker run -d --name wt-app --network wt --restart unless-stopped --env-file .env -v wt-data:/data watch-together
 docker run -d --name wt-caddy --network wt --restart unless-stopped -p 80:80 -p 443:443 -v wt-caddy:/data \
   caddy:2 caddy reverse-proxy --from "$DOMAIN" --to wt-app:3000
 # voice chat relay for phones behind mobile NAT; it may not reach this server's own or private networks
@@ -28,3 +29,5 @@ docker run -d --name wt-turn --network host --restart unless-stopped coturn/cotu
   --denied-peer-ip=169.254.0.0-169.254.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 --denied-peer-ip=192.168.0.0-192.168.255.255
 if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow 3478 && ufw allow 49160:49200/udp; fi
 echo "Готово: https://$DOMAIN"
+echo "Страница администратора: https://$DOMAIN/admin"
+echo "Ключ к ней (никому не показывайте): $(sed -n 's/^ADMIN_KEY=//p' .env)"

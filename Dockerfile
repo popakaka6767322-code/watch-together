@@ -6,7 +6,9 @@ RUN chmod 755 /usr/local/bin/yt-dlp
 WORKDIR /app
 COPY package.json server.js ./
 COPY public ./public
+# friends, bans and reports: install.sh mounts a volume here
+RUN mkdir /data && chown node /data
 USER node
-ENV PORT=3000
+ENV PORT=3000 DATA_DIR=/data
 EXPOSE 3000
 CMD ["node", "server.js"]
