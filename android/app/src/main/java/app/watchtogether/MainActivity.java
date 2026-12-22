@@ -290,7 +290,8 @@ public class MainActivity extends Activity {
             if (ev.equals("play") && !fitTried) { fitTried = true; setFit(true); } // the film started: show just the film
             JSONObject out = new JSONObject()
                     .put("ev", ev.equals("play") || ev.equals("pause") || ev.equals("seeked") ? ev : "status")
-                    .put("t", t).put("paused", m.optBoolean("paused", true)).put("dur", dur);
+                    .put("t", t).put("paused", m.optBoolean("paused", true)).put("dur", dur)
+                    .put("ready", m.optBoolean("ready", true)); // false: the film is loading, the room may wait
             web.evaluateJavascript("window.siteIn && siteIn(" + out + ")", null);
         } catch (org.json.JSONException ignored) {
             // not our message

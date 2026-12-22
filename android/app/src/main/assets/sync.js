@@ -11,7 +11,7 @@
   };
   const send = (ev) => {
     if (!v || v.readyState < 1) return;
-    wtSync.postMessage(JSON.stringify({ ev, t: v.currentTime, paused: v.paused, dur: isFinite(v.duration) ? v.duration : 0, w: v.videoWidth, h: v.videoHeight }));
+    wtSync.postMessage(JSON.stringify({ ev, t: v.currentTime, paused: v.paused, dur: isFinite(v.duration) ? v.duration : 0, w: v.videoWidth, h: v.videoHeight, ready: v.ended || v.readyState >= 3 }));
   };
   const hook = (el) => {
     v = el;

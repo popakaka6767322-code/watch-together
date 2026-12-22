@@ -193,7 +193,8 @@
     aside { width: auto; flex: 1; border-left: 0; border-top: 1px solid var(--line); }
   }
   /* "any site" in the Android app: the site's browser sits above this page, which keeps only reactions and chat */
-  body.split header, body.split #stage, body.split #info, body.split #asSite, body.split #queueBox { display: none !important; }
+  body.waiting #info { color: #ffd166; font-weight: 600; font-size: 15px; }
+  body.split header, body.split #stage, body.split:not(.waiting) #info, body.split #asSite, body.split #queueBox { display: none !important; }
   body.split main { flex-direction: column; }
   body.split #left { flex: none; }
   body.split #reacts { padding-top: 8px; }
@@ -298,6 +299,8 @@
       <div class="opt" id="rsAccess"></div>
       <label>Кто управляет видео</label>
       <div class="opt"><button id="rsAll">🎛 Все<small>пауза и перемотка у каждого</small></button><button id="rsHost">👑 Только я<small>остальные предлагают в очередь</small></button></div>
+      <label>Если у кого-то видео грузится</label>
+      <div class="opt"><button id="rsWait">⏳ Ждать<small>у всех пауза, до 15 секунд</small></button><button id="rsNoWait">⏩ Не ждать<small>отставший догонит сам</small></button></div>
     </div>
     <h3>Участники</h3>
     <ul id="people" class="people"></ul>
@@ -470,6 +473,21 @@ function apply() {
 setInterval(apply, 2000);
 video.addEventListener('loadedmetadata', apply);
 
+// "Wait for everyone": tell the server when this player has run dry, and when it has loaded again.
+const loadedUp = (waited) => isSite() ? !siteStat || siteStat.ready !== false || performance.now() - siteStat.at > 5000 // site not open here
+  : isYT() ? ytReady && yt.getPlayerState() !== 3 && (!waited || yt.getVideoLoadedFraction() * yt.getDuration() >= Math.min(yt.getCurrentTime() + 1, yt.getDuration() - 1))
+  : !!video.error || video.ended || video.readyState >= 3;
+let dryAt = 0;
+function checkWait() {
+  if (!st || !st.video || !joined) return;
+  if (st.waiting.some((w) => w.id === me.id)) { if (loadedUp(true)) post('wait', { on: false }); }
+  else if (st.playing && st.wait && !document.hidden && !loadedUp()) {
+    dryAt = dryAt || performance.now();
+    if (performance.now() - dryAt > 1500) { dryAt = performance.now() + 3000; post('wait', { on: true }); } // a short hiccup is not worth a stop
+  } else dryAt = 0;
+}
+setInterval(checkWait, 500);
+
 // Send only real local changes: our own apply() leaves the player matching the room state.
 function local() {
   if (!st || !st.video || !joined || !pReady()) return;
@@ -493,16 +511,17 @@ $('joinBtn').onclick = () => { joined = true; apply(); };
 
 function connect() {
 const es = new EventSource(`/events?room=${room}&dev=${dev}&name=${encodeURIComponent(name)}`);
-// 404 or 403 closes the stream for good; network drops only reconnect.
+// An error answer closes the stream for good; network drops reconnect by themselves.
 es.onerror = async () => {
   if (es.readyState !== EventSource.CLOSED) return;
-  gate('Комната не найдена: её закрыли или ссылка устарела.');
   // an EventSource does not tell why it was refused, a plain request does
   const stop = new AbortController(), r = await fetch(es.url, { signal: stop.signal }).catch(() => null);
-  if (r && r.status === 403) $('gateMsg').textContent = await r.text();
+  if (r && r.status === 404) gate('Комната не найдена: её закрыли или ссылка устарела.');
+  else if (r && r.status === 403) gate(await r.text());
+  else { info('Связь с сервером прервалась, подключаюсь снова…'); setTimeout(connect, 2000); } // the server is restarting
   stop.abort();
 };
-es.addEventListener('me', (e) => { me = JSON.parse(e.data); if (mic) post('voice', { on: true }); loadFriends(); }); // back after a network drop
+es.addEventListener('me', (e) => { me = JSON.parse(e.data); $('log').replaceChildren(); if (mic) post('voice', { on: true }); loadFriends(); }); // also after a network drop; the whole chat follows
 es.addEventListener('friends', () => loadFriends(true));
 es.addEventListener('kicked', () => { es.close(); gate('Хозяин удалил вас из комнаты.'); });
 es.addEventListener('closed', (e) => { es.close(); gate(JSON.parse(e.data).text); });
@@ -513,7 +532,9 @@ es.addEventListener('state', (e) => {
   $('roomName').textContent = `${ACCESS[st.access][0]} ${st.name}`; document.title = st.name + ' · Вместе';
   $('stage').classList.toggle('empty', !st.video);
   $('open').hidden = !canControl();
-  if (st.video) info(st.video.title);
+  document.body.classList.toggle('waiting', !!st.waiting.length);
+  if (st.waiting.length) info(`⏳ Ждём, пока загрузится видео: ${st.waiting.map((w) => w.name).join(', ')}`);
+  else if (st.video) info(st.video.title);
   else if (first && me.owner && st.access === 'open') info('🌍 Комната открыта: её видят все. Чтобы это изменить, нажмите на её название вверху.');
   if (pendingShare) { pendingShare = false; shareIn($('url').value); }
   renderQueue(); renderVoice(); syncVoice();
@@ -723,6 +744,7 @@ function renderRoomSheet() {
   $('guestBox').hidden = me.owner;
   for (const b of $('rsAccess').children) press(b, b.dataset.k === st.access);
   press($('rsAll'), st.remote !== 'host'); press($('rsHost'), st.remote === 'host');
+  press($('rsWait'), st.wait); press($('rsNoWait'), !st.wait);
   $('people').replaceChildren(...st.people.map((p) => {
     const li = el('li', '');
     const pal = has(fr.friends, p.id);
@@ -742,6 +764,8 @@ $('roomMenu').onclick = $('roomName').onclick = () => { if (!st) return; $('rsNa
 const settings = (b) => post('settings', b);
 $('rsSave').onclick = () => settings({ roomName: $('rsName').value });
 $('rsAll').onclick = () => settings({ remote: 'all' });
+$('rsWait').onclick = () => settings({ wait: true });
+$('rsNoWait').onclick = () => settings({ wait: false });
 $('rsHost').onclick = () => settings({ remote: 'host' });
 $('rsClose').onclick = () => { if (confirm('Закрыть комнату? Все участники выйдут из неё.')) post('close', {}).then(() => { location.href = '/'; }); };
 $('reasons').append(...REASONS.map((reason) => {

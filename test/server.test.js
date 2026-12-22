@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 process.env.EMPTY_MS = '100';
+process.env.WAIT_MS = '300';
 process.env.ADMIN_KEY = 'secret-key';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wt-'));
 const test = require('node:test');
@@ -237,4 +238,87 @@ test('who may enter, friends, and the admin page', async (t) => {
   await admin({ do: 'unban', id: A });
   assert.strictEqual((await call('create', { dev: devs.A })).status, 200);
   assert.strictEqual((await admin({ do: 'done', id: d.reports[0].id })).reports.some((x) => x.room === room), false);
+});
+
+test('the room waits for whoever is loading, but not for long and not again and again', async (t) => {
+  const { devs, call, make, join } = await start(t);
+  const room = await make(devs.B, {}), b = await join(room, 'B');
+  await b.post('load', { url: 'https://films.example/1', site: true });
+  await b.post('state', { playing: true, time: 100 });
+  const last = async (v, re, act) => { v.seen = ''; if (act) await act(); await v.until(re); return JSON.parse(v.seen.match(/event: state\ndata: ([^\n]+)\n(?![^]*event: state)/)[1]); };
+  await b.post('wait', { on: true }); // alone: nobody to wait with
+  const e = await join(room, 'E');
+  await e.until(/"viewers":2/);
+  assert.match(e.seen, /"waiting":\[\],[^\n]*"playing":true/);
+
+  let s = await last(b, /"waiting":\[\{"id"[^\n]*\n/, () => e.post('wait', { on: true }));
+  assert.deepStrictEqual([s.playing, s.waiting[0].name], [false, 'E']);
+  await new Promise((r) => setTimeout(r, 150));
+  await b.post('state', { playing: false, time: 50 }); // a seek meanwhile moves the room and does not cancel the play
+  s = await last(b, /"waiting":\[\],[^\n]*\n/, () => e.post('wait', { on: false }));
+  assert.ok(s.playing && s.time >= 50 && s.time < 50.1, JSON.stringify(s)); // stood still while waiting
+
+  await e.post('wait', { on: true }); // right again: not this time
+  // someone else may; this one never reports back, so the room goes on by itself
+  s = await last(e, /"waiting":\[\{"id":"[^"]+","name":"B"[^\n]*\n/, () => b.post('wait', { on: true }));
+  assert.deepStrictEqual(s.waiting.map((w) => w.name), ['B']);
+  s = await last(e, /"waiting":\[\],[^\n]*\n/);
+  assert.strictEqual(s.playing, true);
+
+  assert.strictEqual((await b.post('settings', { wait: false })).status, 204);
+  await new Promise((r) => setTimeout(r, 650));
+  await e.post('wait', { on: true }); // the owner turned it off
+  await e.post('chat', { text: 'конец' });
+  await b.until(/конец/);
+  assert.ok(!/"waiting":\[\{/.test(b.seen.split('"wait":false').slice(1).join('')));
+  for (const v of [b, e]) v.close();
+});
+
+test('rooms survive a restart: owner, access, video position, chat, queue', async (t) => {
+  const { spawn } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wt-')), port = 20000 + process.pid % 20000, base = `http://127.0.0.1:${port}`;
+  let child;
+  t.after(() => child.kill('SIGKILL'));
+  const boot = () => new Promise((ok) => {
+    child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: port, DATA_DIR: dir, EMPTY_MS: '60000' } });
+    child.stdout.once('data', ok);
+  });
+  const stop = () => new Promise((ok) => { child.once('exit', ok); child.kill('SIGTERM'); });
+  const dev = 'a'.repeat(32), other = 'b'.repeat(32);
+  const call = (action, body) => fetch(`${base}/api/${action}`, { method: 'POST', body: JSON.stringify(body) });
+  const first = async (room, who) => { // what a person gets on entering
+    const ac = new AbortController(), res = await fetch(`${base}/events?room=${room}&dev=${who}&name=x`, { signal: ac.signal });
+    if (res.status !== 200) return res.status;
+    let seen = '';
+    for await (const c of res.body) { seen += new TextDecoder().decode(c); if (/event: state\ndata: .*\n/.test(seen)) break; }
+    ac.abort();
+    return seen;
+  };
+  await boot();
+  const { room } = await (await call('create', { dev, name: 'Долгая' })).json();
+  await call('load', { room, dev, url: 'https://films.example/1', site: true });
+  await call('state', { room, dev, playing: true, time: 1000 });
+  await call('chat', { room, dev, name: 'A', text: 'помню' });
+  await call('suggest', { room, dev, name: 'A', url: 'https://films.example/2', site: true });
+  await call('settings', { room, dev, access: 'locked' });
+  await stop();
+  await boot();
+  const seen = await first(room, dev), st = JSON.parse(seen.match(/event: state\ndata: (.*)\n/)[1]);
+  assert.match(seen, /"owner":true/);
+  assert.match(seen, /помню/);
+  assert.match(seen, /event: queue\ndata: .*films\.example\/2.*/);
+  assert.deepStrictEqual([st.name, st.access, st.playing, st.video.title], ['Долгая', 'locked', true, 'films.example']);
+  assert.ok(st.time > 1000 && st.time < 1015, st.time);
+  assert.strictEqual(await first(room, other), 403); // still locked
+
+  // a server that was down for long: the film stands where it was, not hours later
+  await stop();
+  const file = path.join(dir, 'rooms.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.strictEqual(fs.statSync(file).mode & 0o77, 0); // it holds secret device ids
+  saved.at -= 3600e3; saved.list[0][1].at -= 3600e3;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  await boot();
+  const later = JSON.parse((await first(room, dev)).match(/event: state\ndata: (.*)\n/)[1]);
+  assert.strictEqual(later.playing, false);
+  assert.ok(later.time > 1000 && later.time < 1015, later.time);
 });

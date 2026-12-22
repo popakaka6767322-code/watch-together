@@ -26,7 +26,7 @@ const STATIC = {
 // Single-file formats only, so no ffmpeg merge is needed: progressive mp4 first, then HLS.
 const FORMAT = 'best[ext=mp4][vcodec!=none][acodec!=none][protocol^=http]/best[vcodec!=none][acodec!=none][protocol*=m3u8]/best[vcodec!=none][acodec!=none]/best';
 
-// shortcut: rooms live in memory and vanish on restart; move to Redis to run several instances.
+// shortcut: rooms live in this process (rooms.json carries them over a restart); move to Redis to run several instances.
 const rooms = new Map();
 
 // --- private network guard: links come from users, so never fetch internal addresses ---
@@ -162,21 +162,26 @@ async function youtube(id) {
 // --- what must survive a restart: friends, server-wide bans, blocked sites, reports ---
 // People are kept by pid (a hash), never by their secret device id.
 // shortcut: one JSON file rewritten on every change; move to SQLite past a few thousand people.
-const DB_FILE = process.env.DATA_DIR && path.join(process.env.DATA_DIR, 'db.json');
-const db = { users: {}, banned: {}, sites: [], reports: [] };
-if (DB_FILE && fs.existsSync(DB_FILE)) {
-  try { Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) {
-    console.error('db.json is damaged, kept as db.json.bad', e);
-    fs.renameSync(DB_FILE, DB_FILE + '.bad');
+const dataFile = (name) => process.env.DATA_DIR && path.join(process.env.DATA_DIR, name);
+function loadData(name) {
+  const file = dataFile(name);
+  if (!file || !fs.existsSync(file)) return {};
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    console.error(`${name} is damaged, kept as ${name}.bad`, e);
+    fs.renameSync(file, file + '.bad');
+    return {};
   }
 }
-function save() {
-  if (!DB_FILE) return;
-  try { // write aside, then swap, so a crash cannot leave half a file
-    fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db));
-    fs.renameSync(DB_FILE + '.tmp', DB_FILE);
-  } catch (e) { console.error('cannot save db.json', e); }
+function saveData(name, text) {
+  const file = dataFile(name);
+  if (!file) return;
+  try { // write aside, then swap, so a crash cannot leave half a file; only this user may read it
+    fs.writeFileSync(file + '.tmp', text, { mode: 0o600 });
+    fs.renameSync(file + '.tmp', file);
+  } catch (e) { console.error(`cannot save ${name}`, e); }
 }
+const db = { users: {}, banned: {}, sites: [], reports: [], ...loadData('db.json') };
+const save = () => saveData('db.json', JSON.stringify(db));
 const isBanned = (dev) => !!db.banned[pidOf(dev)];
 const BANNED = 'Вас заблокировал администратор';
 const isPid = (id) => /^[0-9a-f]{10}$/.test(id || '');
@@ -228,6 +233,38 @@ const reap = (id) => setTimeout(() => { const r = rooms.get(id); if (r && !r.cli
 const json = (res, data) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 const fail = (code, msg) => Object.assign(new Error(msg), { code });
 
+const newRoom = (fields) => ({
+  name: 'Комната', access: 'open', remote: 'all', wait: true, owner: null, ip: '',
+  video: null, playing: false, time: 0, at: Date.now(), v: 0,
+  chat: [], clients: new Set(), queue: [], qid: 0, banned: new Set(), reports: new Set(), last: new Map(),
+  members: new Set(), // let in already: a restricted room still takes them back after a network drop
+  waiting: new Map(), // whose video is loading: pid -> { name, timer }; the room stands still meanwhile
+  noWait: new Map(), // whom the room does not stop for now: pid -> until when
+  ...fields,
+});
+
+// --- rooms over a restart (an update, a crash): saved every few seconds and on shutdown ---
+// The file holds secret device ids: they are what makes the owner the owner.
+let savedRooms = '';
+function saveRooms() {
+  const list = [...rooms].map(([id, r]) => {
+    const { clients, last, waiting, noWait, busy, ...keep } = r;
+    return [id, { ...keep, banned: [...r.banned], reports: [...r.reports], members: [...r.members], queue: r.queue.map((q) => ({ ...q, votes: [...q.votes] })),
+      ...(waiting.size && { time: now(r), at: Date.now() }) }];
+  });
+  const text = JSON.stringify(list);
+  if (text === savedRooms && !list.some(([, r]) => r.playing)) return; // a playing room moves on by the clock: keep the file's own time fresh
+  savedRooms = text;
+  saveData('rooms.json', JSON.stringify({ at: Date.now(), list }));
+}
+function restoreRooms({ at, list = [] }) {
+  for (const [id, r] of list) {
+    if (r.playing && Date.now() - at > 60e3) Object.assign(r, { playing: false, time: r.time + (at - r.at) / 1000 }); // long gone: nobody kept watching
+    rooms.set(id, newRoom({ ...r, banned: new Set(r.banned), reports: new Set(r.reports), members: new Set(r.members), queue: r.queue.map((q) => ({ ...q, votes: new Set(q.votes) })) }));
+    reap(id); // people have the usual time to come back
+  }
+}
+
 function create(body, ip, res) {
   const dev = devOf(body);
   if (!dev) return send(res, 400, 'Обновите страницу');
@@ -240,12 +277,7 @@ function create(body, ip, res) {
   }
   if (rooms.size >= MAX_ROOMS || all.filter((r) => r.ip === ip).length >= MAX_PER_IP) return send(res, 429, 'Сервер переполнен, попробуйте позже');
   const id = crypto.randomBytes(6).toString('hex');
-  rooms.set(id, {
-    name: clean(body.name, 40) || 'Комната', access: ACCESS.includes(body.access) ? body.access : 'open', remote: 'all', owner: dev, ip,
-    video: null, playing: false, time: 0, at: Date.now(), v: 0,
-    chat: [], clients: new Set(), queue: [], qid: 0, banned: new Set(), reports: new Set(), last: new Map(),
-    members: new Set(), // let in already: a restricted room still takes them back after a network drop
-  });
+  rooms.set(id, newRoom({ name: clean(body.name, 40) || 'Комната', access: ACCESS.includes(body.access) ? body.access : 'open', owner: dev, ip }));
   reap(id);
   json(res, { room: id });
 }
@@ -265,7 +297,31 @@ function closeRoom(id, text) {
   for (const c of r.clients) c.end();
   rooms.delete(id);
 }
-const now = (r) => (r.playing ? r.time + (Date.now() - r.at) / 1000 : r.time);
+const now = (r) => (r.playing && !r.waiting.size ? r.time + (Date.now() - r.at) / 1000 : r.time);
+
+// --- "wait for everyone": someone's video is loading, so the whole room stands still until it has loaded ---
+// Not for long and not again and again, or one bad connection would spoil the film for all.
+const WAIT_MS = Number(process.env.WAIT_MS) || 15e3;
+function waitFor(r, pid, name) {
+  if (!r.wait || !r.video || !r.playing || r.waiting.has(pid) || (r.noWait.get(pid) || 0) > Date.now() || people(r).length < 2) return;
+  Object.assign(r, { time: now(r), at: Date.now() });
+  const timer = setTimeout(() => { doneWaiting(r, pid); r.noWait.set(pid, Date.now() + WAIT_MS * 8); }, WAIT_MS).unref(); // did not make it: go on without them
+  r.waiting.set(pid, { name, timer });
+  broadcast(r, 'state', state(r));
+}
+function doneWaiting(r, pid) {
+  const w = r.waiting.get(pid);
+  if (!w) return;
+  clearTimeout(w.timer);
+  r.waiting.delete(pid);
+  r.noWait.set(pid, Date.now() + WAIT_MS * 2);
+  if (!r.waiting.size) r.at = Date.now(); // go on from where the room stopped
+  broadcast(r, 'state', state(r));
+}
+function stopWaiting(r) { // a new video, or someone pressed play: nobody is waited for any more
+  for (const w of r.waiting.values()) clearTimeout(w.timer);
+  r.waiting.clear();
+}
 const ownerHere = (r) => [...r.clients].some((c) => c.dev === r.owner);
 const people = (r) => {
   const m = new Map();
@@ -275,7 +331,8 @@ const people = (r) => {
 const inVoice = (r) => new Set([...r.clients].filter((c) => c.voice).map((c) => c.pid));
 const state = (r) => ({
   name: r.name, access: r.access, remote: r.remote, owner: pidOf(r.owner), ownerHere: ownerHere(r),
-  video: r.video, playing: r.playing, time: now(r), viewers: people(r).length, people: people(r),
+  wait: r.wait, waiting: [...r.waiting].map(([id, w]) => ({ id, name: w.name })),
+  video: r.video, playing: r.playing && !r.waiting.size, time: now(r), viewers: people(r).length, people: people(r),
 });
 const votes = (q) => q.votes.size;
 const queueView = (r) => [...r.queue].sort((a, b) => votes(b) - votes(a) || a.id - b.id)
@@ -307,6 +364,7 @@ function events(req, res, id, q) {
     clearInterval(ping);
     r.clients.delete(res);
     if (rooms.get(id) !== r) return;
+    if (![...r.clients].some((c) => c.pid === res.pid)) doneWaiting(r, res.pid);
     broadcast(r, 'state', state(r));
     if (!r.clients.size) reap(id);
   });
@@ -325,6 +383,7 @@ async function loadInto(r, url, site) {
     const yt = youtubeId(url);
     try { video = yt ? await youtube(yt) : await resolve(await checkUrl(url)); } catch (e) { throw fail(422, e.message); }
   }
+  stopWaiting(r);
   Object.assign(r, { video: { ...video, v: ++r.v }, playing: false, time: 0, at: Date.now() });
   broadcast(r, 'state', state(r));
 }
@@ -465,7 +524,8 @@ async function api(action, body, ip, res) {
     if (!control) return send(res, 403, 'Управляет только хозяин');
     const time = Number(body.time);
     if (!Number.isFinite(time) || time < 0) return send(res, 400, 'bad time');
-    Object.assign(r, { playing: !!body.playing, time, at: Date.now() });
+    if (r.waiting.size && !body.playing) r.time = time; // a seek while waiting; the room still means to play
+    else { stopWaiting(r); Object.assign(r, { playing: !!body.playing, time, at: Date.now() }); }
   } else if (action === 'chat') {
     const text = clean(body.text, 500);
     if (!text) return send(res, 400, 'empty');
@@ -479,6 +539,11 @@ async function api(action, body, ip, res) {
     if (!EMOJI.includes(body.e)) return send(res, 400, 'bad emoji');
     if (tooFast(r, 'r' + dev, 250)) return send(res, 429, 'Не так быстро');
     broadcast(r, 'react', { e: body.e, name });
+    return send(res, 204);
+  } else if (action === 'wait') { // this person's video is loading, or has loaded
+    const pid = pidOf(dev);
+    if (!body.on) doneWaiting(r, pid);
+    else if ([...r.clients].some((c) => c.dev === dev)) waitFor(r, pid, name);
     return send(res, 204);
   } else if (action === 'voice') {
     const pid = pidOf(dev), on = !!body.on;
@@ -498,6 +563,10 @@ async function api(action, body, ip, res) {
     if (ACCESS.includes(body.access) && body.access !== r.access) {
       r.access = body.access;
       r.members = new Set([...r.clients].map((c) => c.dev)); // those inside stay; earlier visitors have to qualify again
+    }
+    if (typeof body.wait === 'boolean') {
+      r.wait = body.wait;
+      for (const pid of r.wait ? [] : [...r.waiting.keys()]) doneWaiting(r, pid);
     }
     if (body.remote === 'all' || body.remote === 'host') r.remote = body.remote;
   } else if (action === 'kick') {
@@ -598,5 +667,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-if (require.main === module) server.listen(PORT, () => console.log(`watch-together on :${PORT}`));
+if (require.main === module) {
+  restoreRooms(loadData('rooms.json'));
+  setInterval(saveRooms, 5000).unref();
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveRooms(); process.exit(0); }); // docker stop
+  server.listen(PORT, () => console.log(`watch-together on :${PORT}`));
+}
 module.exports = { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor };

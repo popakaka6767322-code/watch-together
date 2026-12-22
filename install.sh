@@ -17,6 +17,7 @@ TURN_SECRET=$(sed -n 's/^TURN_SECRET=//p' .env)
 
 docker network create wt 2>/dev/null || true
 docker build -t watch-together .
+docker stop wt-app 2>/dev/null || true # lets the app save its rooms
 docker rm -f wt-app wt-caddy wt-turn 2>/dev/null || true
 docker run -d --name wt-app --network wt --restart unless-stopped --env-file .env -v wt-data:/data watch-together
 docker run -d --name wt-caddy --network wt --restart unless-stopped -p 80:80 -p 443:443 -v wt-caddy:/data \
