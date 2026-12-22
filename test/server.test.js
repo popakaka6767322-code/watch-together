@@ -6,7 +6,7 @@ process.env.ADMIN_KEY = 'secret-key';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wt-'));
 const test = require('node:test');
 const assert = require('node:assert');
-const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor } = require('../server');
+const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor, kindOf } = require('../server');
 
 test('YouTube links of every shape give the video id', () => {
   for (const u of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1s', 'https://youtu.be/dQw4w9WgXcQ?si=x', 'https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ',
@@ -42,7 +42,7 @@ async function start(t) {
   await new Promise((r) => server.listen(0, r));
   t.after(() => new Promise((r) => { server.close(r); server.closeAllConnections(); }));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const devs = Object.fromEntries([...'ABCDEF'].map((x) => [x, x.toLowerCase().repeat(32)]));
+  const devs = Object.fromEntries([...'ABCDEF'].map((x) => [x, x.toLowerCase().repeat(64)])); // the app's ids; a browser's are half as long
   const call = (a, b) => fetch(`${base}/api/${a}`, { method: 'POST', body: JSON.stringify(b) });
   const make = async (dev, b) => (await (await call('create', { dev, ...b })).json()).room;
   // a viewer: an open event stream plus helpers
@@ -58,7 +58,7 @@ async function start(t) {
   return { base, devs, call, make, join };
 }
 
-test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t) => {
+test('public rooms: lobby, owner rights, remote, queue, kick', async (t) => {
   const { devs, call, make, join } = await start(t);
   assert.strictEqual((await call('create', {})).status, 400); // no device id
   const room = await make(devs.A, { name: 'Кино   вечер' }); // open unless asked otherwise
@@ -73,8 +73,8 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   let lobby = await (await call('rooms', { dev: devs.A })).json();
   assert.deepStrictEqual(lobby.public.map((x) => x.name), ['Кино вечер']); // private and empty rooms are not listed
   assert.strictEqual(lobby.mine.length, 1);
-  assert.strictEqual((await (await call('rooms', { q: 'КИНО' })).json()).public.length, 1);
-  assert.strictEqual((await (await call('rooms', { q: 'футбол' })).json()).public.length, 0);
+  assert.strictEqual((await (await call('rooms', { dev: devs.D, q: 'КИНО' })).json()).public.length, 1);
+  assert.strictEqual((await (await call('rooms', { dev: devs.D, q: 'футбол' })).json()).public.length, 0);
 
   // an empty room is deleted after a short wait, which frees its owner's slot
   d.close();
@@ -87,7 +87,8 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   assert.strictEqual((await b.post('settings', { remote: 'host' })).status, 403); // only the owner
   assert.strictEqual((await a.post('settings', { remote: 'host' })).status, 204);
   assert.strictEqual((await a.post('settings', { roomName: 'Кино ночью' })).status, 204);
-  await b.until(/"name":"Кино ночью","access":"open","remote":"host"/); // the owner's nickname does not rename the room
+  assert.strictEqual((await a.post('settings', { access: 'link' })).status, 204); // open rooms take only a few services
+  await b.until(/"name":"Кино ночью","access":"link","remote":"host"/); // the owner's nickname does not rename the room
   assert.strictEqual((await b.post('state', { playing: true, time: 5 })).status, 403);
   assert.strictEqual((await a.post('state', { playing: true, time: 42 })).status, 204);
   await b.until(/"playing":true,"time":4\d/);
@@ -108,8 +109,6 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   assert.strictEqual((await a.post('next', {})).status, 204);
   await c.until(/"site":"https:\/\/films.example\/2"/);
   await c.until(/Включаем/);
-  lobby = await (await call('rooms', {})).json(); // a room on the film's own site has its own tab
-  assert.deepStrictEqual([lobby.public.length, lobby.sites.map((x) => x.name)], [0, ['Кино ночью']]);
 
   // chat: swearing starred, flooding refused; reactions only from the list
   assert.strictEqual((await c.post('chat', { text: 'ну нахуй' })).status, 204);
@@ -144,19 +143,11 @@ test('public rooms: lobby, owner rights, remote, queue, kick, reports', async (t
   assert.strictEqual((await join(room, 'C')).status, 403);
   assert.strictEqual((await c.post('chat', { text: 'я тут' })).status, 403);
 
-  // reports from three people who are in the room take it off the list; one person counts once
-  assert.strictEqual((await call('report', { room, dev: devs.D, reason: 'Спам' })).status, 403); // not in the room
-  const e = await join(room, 'E'), f = await join(room, 'F');
-  for (const v of [b, b, b, e]) assert.strictEqual((await v.post('report', { reason: 'Спам' })).status, 204);
-  assert.strictEqual((await (await call('rooms', {})).json()).sites.length, 1);
-  assert.strictEqual((await f.post('report', { reason: 'Спам' })).status, 204);
-  assert.strictEqual((await (await call('rooms', {})).json()).sites.length, 0);
-
   // closing the room ends everyone's stream
   assert.strictEqual((await a2.post('close', {})).status, 204);
   await b.until(/event: closed/);
   assert.strictEqual((await join(room, 'B')).status, 404);
-  for (const v of [b, a2, e, f]) v.close();
+  for (const v of [b, a2]) v.close();
 });
 
 test('who may enter, friends, and the admin page', async (t) => {
@@ -219,12 +210,13 @@ test('who may enter, friends, and the admin page', async (t) => {
   assert.ok(!JSON.stringify(d).includes(devs.A)); // secret device ids never leave the server
 
   // a blocked site cannot be opened, and rooms on it are closed
+  assert.strictEqual((await a.post('settings', { access: 'link' })).status, 204);
   assert.strictEqual((await a.post('load', { url: 'https://www.bad.example/film', site: true })).status, 204);
   assert.strictEqual(await admin({ do: 'block', host: 'просто слово' }), 400);
   d = await admin({ do: 'block', host: 'https://www.bad.example/x' });
   assert.deepStrictEqual(d.sites, ['bad.example']);
   await a.until(/event: closed\ndata: [^\n]*сайт заблокирован/);
-  const next = await make(devs.A, {}), a2 = await join(next, 'A'), c2 = await join(next, 'C');
+  const next = await make(devs.A, { access: 'link' }), a2 = await join(next, 'A'), c2 = await join(next, 'C');
   assert.strictEqual((await a2.post('load', { url: 'https://m.bad.example/film', site: true })).status, 403);
   assert.strictEqual((await a2.post('load', { url: 'https://notbad.example/film', site: true })).status, 204);
 
@@ -242,7 +234,7 @@ test('who may enter, friends, and the admin page', async (t) => {
 
 test('the room waits for whoever is loading, but not for long and not again and again', async (t) => {
   const { devs, call, make, join } = await start(t);
-  const room = await make(devs.B, {}), b = await join(room, 'B');
+  const room = await make(devs.B, { access: 'link' }), b = await join(room, 'B');
   await b.post('load', { url: 'https://films.example/1', site: true });
   await b.post('state', { playing: true, time: 100 });
   const last = async (v, re, act) => { v.seen = ''; if (act) await act(); await v.until(re); return JSON.parse(v.seen.match(/event: state\ndata: ([^\n]+)\n(?![^]*event: state)/)[1]); };
@@ -295,7 +287,7 @@ test('rooms survive a restart: owner, access, video position, chat, queue', asyn
     return seen;
   };
   await boot();
-  const { room } = await (await call('create', { dev, name: 'Долгая' })).json();
+  const { room } = await (await call('create', { dev, name: 'Долгая', access: 'link' })).json();
   await call('load', { room, dev, url: 'https://films.example/1', site: true });
   await call('state', { room, dev, playing: true, time: 1000 });
   await call('chat', { room, dev, name: 'A', text: 'помню' });
@@ -321,4 +313,77 @@ test('rooms survive a restart: owner, access, video position, chat, queue', asyn
   const later = JSON.parse((await first(room, dev)).match(/event: state\ndata: (.*)\n/)[1]);
   assert.strictEqual(later.playing, false);
   assert.ok(later.time > 1000 && later.time < 1015, later.time);
+});
+
+test('what a video is comes from the extractor, so a redirect cannot pose as a trusted service', () => {
+  assert.deepStrictEqual(['Youtube', 'Rutube', 'RutubeEmbed', 'VK', 'GoogleDrive', 'Generic', 'NotVK', undefined].map(kindOf),
+    ['youtube', 'rutube', 'rutube', 'vk', 'drive', 'other', 'other', 'other']);
+});
+
+test('open rooms: app only, trusted services only, no voice; reports, contact and totals', async (t) => {
+  const { base, devs, call, make, join } = await start(t);
+  const admin = async (body) => { const r = await fetch(`${base}/api/admin`, { method: 'POST', headers: { 'x-admin-key': 'secret-key' }, body: JSON.stringify(body) }); return r.ok ? r.json() : r.status; };
+  const listed = async (dev) => (await (await call('rooms', { dev })).json()).public.length;
+  const site = { url: 'https://films.example/1', site: true }, film = { url: 'https://youtu.be/dQw4w9WgXcQ' };
+
+  // a browser neither makes nor lists open rooms, but a link lets it in
+  devs.W = 'b'.repeat(32);
+  const web = await make(devs.W, {}), w = await join(web, 'W');
+  await w.until(/"access":"link"/);
+  assert.strictEqual((await w.post('settings', { access: 'open' })).status, 403);
+  const room = await make(devs.A, { name: 'Общая' }), a = await join(room, 'A'), b = await join(room, 'B');
+  assert.deepStrictEqual([await listed(devs.W), await listed(devs.C)], [0, 1]);
+  const w2 = await join(room, 'W');
+  assert.strictEqual(w2.status, 200);
+
+  // an open room refuses other sites, by load, queue or by opening a room that already plays one
+  for (const [action, body] of [['load', site], ['load', { url: 'https://films.example/1' }], ['load', { url: 'https://drive.google.com/file/d/1/view' }], ['suggest', site], ['load', { url: 'https://rutube.ru.films.example/1' }]]) {
+    assert.strictEqual((await a.post(action, body)).status, 409, JSON.stringify(body));
+  }
+  assert.strictEqual((await a.post('load', film)).status, 204);
+  assert.strictEqual((await a.post('voice', { on: true })).status, 403);
+  await a.post('settings', { access: 'link' });
+  assert.strictEqual((await a.post('voice', { on: true })).status, 204);
+  await b.until(/"voice":true/);
+  assert.strictEqual((await a.post('load', site)).status, 204);
+  assert.strictEqual((await a.post('settings', { access: 'open' })).status, 409);
+  assert.strictEqual((await a.post('suggest', site)).status, 204);
+  assert.strictEqual((await a.post('load', film)).status, 204);
+  b.seen = '';
+  assert.strictEqual((await a.post('settings', { access: 'open' })).status, 204); // opening ends the call
+  await b.until(/"access":"open"[^\n]*"people":\[[^\n]*\n/);
+  assert.ok(!/"access":"open"[^\n]*"voice":true/.test(b.seen));
+  assert.strictEqual((await a.post('next', {})).status, 204); // queued while the room was private: refused, and said so
+  await b.until(/Не получилось включить «films\.example»: В открытой комнате/);
+
+  // a complaint about a person goes to the admin and does not hide the room; three about the room do
+  const B = (await admin({})).rooms.find((r) => r.room === room).people.find((p) => p.name === 'B').id;
+  assert.strictEqual((await a.post('report', { reason: 'Оскорбления', id: 'ffffffffff' })).status, 404);
+  for (let i = 0; i < 3; i++) assert.strictEqual((await a.post('report', { reason: 'Оскорбления', id: B })).status, 204);
+  let mine = (await admin({})).reports.filter((x) => x.room === room);
+  assert.deepStrictEqual(mine.map((x) => x.about.name), ['B']); // once, however often it is sent
+  assert.strictEqual((await call('report', { room, dev: devs.D, reason: 'Спам' })).status, 403); // not in the room
+  const e = await join(room, 'E'), f = await join(room, 'F');
+  for (const v of [b, b, b, e]) assert.strictEqual((await v.post('report', { reason: 'Спам' })).status, 204);
+  assert.strictEqual(await listed(devs.C), 1);
+  assert.strictEqual((await f.post('report', { reason: 'Спам' })).status, 204);
+  assert.strictEqual(await listed(devs.C), 0);
+  mine = (await admin({ do: 'done', id: (await admin({})).reports.find((x) => x.room === room && !x.about).id })).reports.filter((x) => x.room === room);
+  assert.deepStrictEqual(mine.map((x) => x.about.name), ['B']); // the person's report is still to be looked into
+  assert.strictEqual(await listed(devs.C), 1);
+
+  // the address for complaints, shown on the rules page, cannot carry markup
+  const rules = async () => (await fetch(`${base}/rules`)).text();
+  assert.ok(!(await rules()).includes('{{'));
+  for (const bad of ['просто слово', '"><script>@x.ru', 'a@b']) assert.strictEqual(await admin({ do: 'contact', email: bad }), 400);
+  const d = await admin({ do: 'contact', email: 'help@example.com' });
+  assert.match(await rules(), /mailto:help@example\.com/);
+  const today = d.stats[new Date().toISOString().slice(0, 10)];
+  assert.ok(today.rooms >= 2 && today.youtube >= 2 && today.site >= 1, JSON.stringify(d.stats));
+
+  // banned: not even the list
+  await admin({ do: 'ban', id: B, name: 'B' });
+  assert.strictEqual((await call('rooms', { dev: devs.B })).status, 403);
+  await admin({ do: 'unban', id: B });
+  for (const v of [w, w2, a, e, f]) v.close();
 });

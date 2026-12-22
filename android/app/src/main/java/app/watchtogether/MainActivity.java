@@ -71,6 +71,14 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true); // keeps the room password and chat name
         s.setMediaPlaybackRequiresUserGesture(false);
         web.addJavascriptInterface(new Bridge(), "Android");
+        // The room page knows this phone by a lasting id, so a ban survives clearing the app's data (and friends do too).
+        // Given only to our own site, never to frames of other sites; without this WebView feature the page makes up its own id.
+        String id = deviceId();
+        if (id != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            Uri own = Uri.parse(BuildConfig.SERVER_URL);
+            WebViewCompat.addDocumentStartJavaScript(web, "localStorage.dev = '" + id + "';",
+                    Collections.singleton(own.getScheme() + "://" + own.getAuthority()));
+        }
 
         String host = Uri.parse(BuildConfig.SERVER_URL).getHost();
         web.setWebViewClient(new WebViewClient() {
@@ -161,6 +169,21 @@ public class MainActivity extends Activity {
         if (intent.getData() != null) web.loadUrl(intent.getDataString());
         takeShared(intent);
         deliverShared();
+    }
+
+    // Android gives every app its own code for the phone (nothing to do with the number, SIM or IMEI); it changes
+    // only with a factory reset. Only its hash leaves the phone.
+    private String deviceId() {
+        String code = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        if (code == null || code.isEmpty()) return null;
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(("wt-device:" + code).getBytes("UTF-8"));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : h) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException | java.io.UnsupportedEncodingException e) {
+            throw new RuntimeException(e); // every Android has both
+        }
     }
 
     // Apps share "Title https://..." or just the link: keep the first link.

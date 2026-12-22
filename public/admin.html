@@ -31,6 +31,10 @@
   <form id="blockForm" class="row"><input id="host" placeholder="example.com" aria-label="Адрес сайта" autocapitalize="none"><button>Заблокировать</button></form>
   <div id="sites"></div>
   <h2>Заблокированные люди</h2><div id="banned"></div>
+  <h2>Почта для жалоб</h2>
+  <form id="mailForm" class="row"><input id="mail" type="email" placeholder="Отдельная почта, её увидят все" aria-label="Почта для жалоб"><button>Сохранить</button></form>
+  <p><small>Показывается на странице <a href="/rules">правил</a>.</small></p>
+  <h2>Что включают</h2><div id="stats"></div>
   <div class="row"><button id="refresh">Обновить</button><button id="logout">Выйти</button></div>
 </div>
 <script>
@@ -68,7 +72,7 @@ function render(d) {
   fill('reports', d.reports.map((r) => {
     const c = el('div', '', 'card'), chat = el('div', '', 'chat');
     chat.append(...r.chat.map((m) => el('p', `${m.name}: ${m.text}`)));
-    c.append(el('b', r.reason), el('p', `«${r.name}» · ${access[r.access]} · ${when(r.at)}`, 'muted'), video(r));
+    c.append(el('b', r.about ? `${r.reason} · жалоба на: ${r.about.name}` : r.reason), el('p', `«${r.name}» · ${access[r.access]} · ${when(r.at)}`, 'muted'), video(r));
     if (r.chat.length) c.append(el('small', 'Последние сообщения в чате'), chat);
     c.append(el('small', 'Кто был в комнате'), ...people(r.people, bans));
     const end = el('div', '', 'row');
@@ -84,11 +88,18 @@ function render(d) {
     const end = el('div', '', 'row'); end.append(close(r)); c.append(end);
     return c;
   }), 'Открытых комнат нет. Приватные здесь появляются, только если на них пожаловались.');
+  if (document.activeElement !== $('mail')) $('mail').value = d.contact;
+  const kinds = { rooms: 'комнат', youtube: 'YouTube', rutube: 'Rutube', vk: 'VK', drive: 'Диск', site: 'любой сайт', other: 'другие ссылки' };
+  const total = (days) => { const t = {}; for (const x of days) for (const k in x) t[k] = (t[k] || 0) + x[k]; return Object.keys(kinds).filter((k) => t[k]).map((k) => `${kinds[k]}: ${t[k]}`).join(' · ') || 'пока ничего'; };
+  const today = new Date().toISOString().slice(0, 10), from = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  $('stats').replaceChildren(el('p', 'Сегодня — ' + total([d.stats[today] || {}])), el('p', '7 дней — ' + total(Object.keys(d.stats).filter((x) => x >= from).map((x) => d.stats[x]))),
+    el('small', 'Только общие числа: кто и что смотрел, не записывается.'));
   fill('sites', d.sites.map((h) => row(h, btn('Разблокировать', false, () => call({ do: 'unblock', host: h })))), 'Нет');
   fill('banned', d.banned.map((b) => row(`${b.name} · ${when(b.at)}`, btn('Разблокировать', false, () => call({ do: 'unban', id: b.id })))), 'Нет');
 }
 $('login').onsubmit = (e) => { e.preventDefault(); localStorage.admin = $('key').value.trim(); $('key').value = ''; call({}); };
 $('blockForm').onsubmit = (e) => { e.preventDefault(); const host = $('host').value.trim(); if (host && confirm(`Заблокировать сайт ${host}? Комнаты, где его смотрят, закроются.`)) { $('host').value = ''; call({ do: 'block', host }); } };
+$('mailForm').onsubmit = (e) => { e.preventDefault(); call({ do: 'contact', email: $('mail').value }); $('mail').blur(); };
 $('refresh').onclick = () => call({});
 $('logout').onclick = () => { delete localStorage.admin; show(false); };
 if (localStorage.admin) call({});

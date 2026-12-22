@@ -79,11 +79,8 @@
   .rooms .n { color: var(--muted); font-size: 14px; white-space: nowrap; }
   .rooms small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   #pub:empty::before { content: "Сейчас открытых комнат нет. Создайте первую!"; color: var(--muted); }
-  #sites:empty::before { content: "Сейчас на сайтах никто не смотрит"; color: var(--muted); }
   [hidden] { display: none !important; }
-  .tabs { display: flex; gap: 8px; margin: 18px 0 10px; }
-  .tabs button { flex: 1; background: var(--surface); border-color: var(--line); color: var(--text); box-shadow: none; }
-  .tabs button[aria-pressed="true"] { border-color: #9fd3ff; background: #1d2a48; }
+  .note a, #lobby a.note { color: #9fd3ff; }
   .note { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
   .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .people li { display: flex; align-items: center; gap: 8px; }
@@ -230,14 +227,12 @@
   <div id="mineBox" hidden><h3>Моя комната</h3><ul id="mine" class="rooms"></ul></div>
   <div id="asksBox" hidden><h3>Хотят дружить</h3><ul id="asks" class="people"></ul></div>
   <div id="friendRoomsBox" hidden><h3>У друзей</h3><ul id="friendRooms" class="rooms"></ul></div>
-  <div class="tabs"><button id="tabPub" aria-pressed="true"></button><button id="tabSites" aria-pressed="false"></button></div>
+  <h3>Открытые комнаты</h3>
   <ul id="pub" class="rooms"></ul>
-  <div id="sitesBox" hidden>
-    <p class="note">Здесь смотрят прямо на других сайтах: каждый открывает страницу у себя в приложении, а пауза и перемотка общие.</p>
-    <ul id="sites" class="rooms"></ul>
-  </div>
+  <p id="needApp" class="note" hidden><span id="needAppText"></span> <a href="https://github.com/popakaka6767322-code/watch-together/releases/download/latest/watch-together.apk">Скачать приложение</a></p>
   <details><summary id="friendsTitle">👥 Мои друзья</summary><ul id="friends" class="people"></ul></details>
   <div class="nick"><span>Ваше имя</span><input id="nick" maxlength="30" aria-label="Ваше имя"></div>
+  <p class="note" style="margin-top: 18px"><a href="/rules">Правила и конфиденциальность</a></p>
   <a id="adminLink" class="note" href="/admin" hidden>🛡 Страница администратора</a>
 </section>
 <main class="room-only">
@@ -284,7 +279,8 @@
     <div class="sheet-head"><b id="crTitle">Новая комната</b><button class="ghost close" aria-label="Закрыть">✕</button></div>
     <label for="crName">Название</label>
     <input id="crName" class="wide" maxlength="40" placeholder="Например: Кино с друзьями">
-    <p class="note" style="margin-top: 10px">🌍 Комната будет открытой: её увидят все в списке. Кто может зайти, меняется в самой комнате: нажмите на её название.</p>
+    <p class="note" style="margin-top: 10px" id="crNote"></p>
+    <p class="note">Создавая комнату, вы соглашаетесь с <a href="/rules">правилами</a>.</p>
     <button id="crGo" class="wide">Создать</button>
     <p id="crErr" class="err" role="alert"></p>
   </div>
@@ -304,8 +300,9 @@
     </div>
     <h3>Участники</h3>
     <ul id="people" class="people"></ul>
-    <div id="guestBox"><h3>Пожаловаться на комнату</h3><div class="reasons" id="reasons"></div><p class="note">Администратор увидит название, видео, участников и последние сообщения чата.</p></div>
+    <div id="guestBox"><h3 id="reportTitle"></h3><div class="reasons" id="reasons"></div><p class="note" style="margin-top: 8px">Администратор увидит название, видео, участников и последние сообщения чата.</p></div>
     <button id="rsClose" class="danger wide" style="margin-top: 20px">Закрыть комнату для всех</button>
+    <p class="note" style="margin-top: 14px"><a href="/rules" target="_blank">Правила и конфиденциальность</a></p>
   </div>
 </div>
 <script>
@@ -315,6 +312,7 @@ let room = location.hash.slice(1);
 let name = localStorage.name || (localStorage.name = 'Гость ' + Math.floor(Math.random() * 1000));
 // This device's secret id: the server ties owner rights, votes and limits to it and shows others only its hash.
 const dev = localStorage.dev || (localStorage.dev = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+const inApp = dev.length === 64; // the app puts its own, longer id there; open rooms need it
 let me = { id: null, owner: false };
 const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
 // "Remote with the owner": then only the owner drives playback, unless the owner has left.
@@ -387,13 +385,14 @@ function setSrc(url, isHls) {
 // Direct link first (no load on our server); if the site refuses, go through the proxy.
 function fallback() {
   if (isYT() || isSite() || !video.getAttribute('src') && !hls) return;
-  if (src === 'direct') { src = 'proxy'; setSrc(st.video.proxied, st.video.hls); }
-  else info('Это видео не воспроизводится в браузере.');
+  if (src === 'direct' && st.video.proxied) { src = 'proxy'; return setSrc(st.video.proxied, st.video.hls); }
+  info('Это видео не воспроизводится здесь.' + (canSite() ? '' : ' В приложении «Вместе» его можно смотреть прямо на сайте.'));
+  if (canSite() && canControl() && !st.video.proxied) offerSite(st.video.page);
 }
 video.addEventListener('error', fallback);
 
 function load(v) {
-  loadedV = v.v; src = 'direct';
+  loadedV = v.v; src = 'direct'; $('asSite').hidden = true;
   $('stage').classList.toggle('yt', !!v.youtube);
   $('stage').classList.toggle('site', !!v.site);
   if (!v.site && canSite()) Android.closeSite();
@@ -535,8 +534,9 @@ es.addEventListener('state', (e) => {
   document.body.classList.toggle('waiting', !!st.waiting.length);
   if (st.waiting.length) info(`⏳ Ждём, пока загрузится видео: ${st.waiting.map((w) => w.name).join(', ')}`);
   else if (st.video) info(st.video.title);
-  else if (first && me.owner && st.access === 'open') info('🌍 Комната открыта: её видят все. Чтобы это изменить, нажмите на её название вверху.');
+  else if (first && me.owner && st.access === 'open') info('🌍 Комната открыта: её видят все, смотреть можно YouTube, Rutube и VK. Для своих, других сайтов и голоса нажмите на название вверху и выберите «По ссылке».');
   if (pendingShare) { pendingShare = false; shareIn($('url').value); }
+  if (mic && st.access === 'open') { leaveVoice(); info('Комнату открыли для всех, поэтому голосовой чат выключен'); }
   renderQueue(); renderVoice(); syncVoice();
   if (sheet === $('roomSheet')) renderRoomSheet();
   apply();
@@ -616,6 +616,7 @@ function renderVoice() {
   voiceBtn.setAttribute('aria-label', mic ? 'Выйти из голосового чата' : `Голосовой чат${n ? ', сейчас в нём ' + n : ''}`);
   voiceBtn.title = voiceBtn.getAttribute('aria-label');
   press(voiceBtn, !!mic);
+  voiceBtn.hidden = !st || st.access === 'open'; // only among one's own
   muteBtn.hidden = !mic;
   muteBtn.textContent = live ? '🎤' : '🔇';
   muteBtn.setAttribute('aria-label', live ? 'Выключить микрофон' : 'Включить микрофон');
@@ -741,7 +742,9 @@ function renderFriends() {
 function renderRoomSheet() {
   $('rsTitle').textContent = st.name;
   $('ownerBox').hidden = $('rsClose').hidden = !me.owner;
-  $('guestBox').hidden = me.owner;
+  const about = st.people.find((p) => p.id === reportOn);
+  $('guestBox').hidden = me.owner && !about;
+  $('reportTitle').textContent = about ? `Пожаловаться на: ${about.name}` : 'Пожаловаться на комнату';
   for (const b of $('rsAccess').children) press(b, b.dataset.k === st.access);
   press($('rsAll'), st.remote !== 'host'); press($('rsHost'), st.remote === 'host');
   press($('rsWait'), st.wait); press($('rsNoWait'), !st.wait);
@@ -757,11 +760,16 @@ function renderRoomSheet() {
       k.onclick = () => { if (confirm(`Выгнать ${p.name}? Вернуться в комнату он не сможет.`)) post('kick', { id: p.id }); };
       li.append(k);
     }
+    if (p.id !== me.id) li.append(btn('⚑', `Пожаловаться на: ${p.name}`, () => { reportOn = p.id; renderRoomSheet(); $('guestBox').scrollIntoView({ block: 'center' }); }));
     return li;
   }));
 }
-$('roomMenu').onclick = $('roomName').onclick = () => { if (!st) return; $('rsName').value = st.name; renderRoomSheet(); openSheet($('roomSheet')); };
-const settings = (b) => post('settings', b);
+let reportOn = null; // whom the report is about; nobody: the room itself
+$('roomMenu').onclick = $('roomName').onclick = () => { if (!st) return; reportOn = null; $('rsName').value = st.name; renderRoomSheet(); openSheet($('roomSheet')); };
+async function settings(b) {
+  const r = await post('settings', b).catch(() => null);
+  if (!r || !r.ok) alert(r ? await r.text() : 'Нет связи с сервером');
+}
 $('rsSave').onclick = () => settings({ roomName: $('rsName').value });
 $('rsAll').onclick = () => settings({ remote: 'all' });
 $('rsWait').onclick = () => settings({ wait: true });
@@ -770,29 +778,25 @@ $('rsHost').onclick = () => settings({ remote: 'host' });
 $('rsClose').onclick = () => { if (confirm('Закрыть комнату? Все участники выйдут из неё.')) post('close', {}).then(() => { location.href = '/'; }); };
 $('reasons').append(...REASONS.map((reason) => {
   const b = el('button', reason, 'ghost');
-  b.onclick = async () => { await post('report', { reason }); closeSheet(); info('Спасибо, жалоба отправлена'); };
+  b.onclick = async () => {
+    const r = await post('report', { reason, ...(st.people.some((p) => p.id === reportOn) && { id: reportOn }) }).catch(() => null);
+    closeSheet(); info(!r ? 'Нет связи с сервером' : r.ok ? 'Спасибо, жалоба отправлена' : await r.text());
+  };
   return b;
 }));
 
 // --- lobby: open rooms, search, this device's rooms, name ---
 async function refreshLobby() {
   const r = await fetch('/api/rooms', { method: 'POST', body: JSON.stringify({ dev, q: $('search').value }) }).catch(() => null);
+  if (r && r.status === 403) { $('needAppText').textContent = await r.text(); $('needApp').hidden = false; $('needApp').querySelector('a').hidden = true; } // banned
   if (!r || !r.ok) return;
   const d = await r.json();
   $('mineBox').hidden = !d.mine.length;
   $('mine').replaceChildren(...d.mine.map(card));
   $('pub').replaceChildren(...d.public.map(card));
-  $('sites').replaceChildren(...d.sites.map(card));
   $('friendRoomsBox').hidden = !d.friends.length;
   $('friendRooms').replaceChildren(...d.friends.map(card));
-  $('tabPub').textContent = `🎬 Видео · ${d.public.length}`; $('tabSites').textContent = `🌐 Сайты · ${d.sites.length}`;
 }
-function tab(sites) {
-  $('pub').hidden = sites; $('sitesBox').hidden = !sites;
-  press($('tabPub'), !sites); press($('tabSites'), sites);
-}
-$('tabPub').onclick = () => tab(false);
-$('tabSites').onclick = () => tab(true);
 function card(c) {
   const b = document.createElement('button'), li = document.createElement('li');
   b.append(el('b', c.name), el('span', `👥 ${c.viewers}`, 'n'),
@@ -804,6 +808,10 @@ function card(c) {
 let searchT;
 $('search').oninput = () => { clearTimeout(searchT); searchT = setTimeout(refreshLobby, 300); };
 $('nick').onchange = () => { const v = $('nick').value.trim().slice(0, 30); if (v) name = localStorage.name = v; $('nick').value = name; };
+$('pub').hidden = !inApp; $('needApp').hidden = inApp;
+$('needAppText').textContent = canSite() ? 'Обновите приложение, чтобы видеть открытые комнаты.' : 'Открытые комнаты есть в приложении для Android. Здесь можно создать комнату по ссылке или зайти к друзьям.';
+$('crNote').textContent = inApp ? '🌍 Комната будет открытой: её увидят все в списке. Кто может зайти, меняется в самой комнате: нажмите на её название.'
+  : '🔗 В комнату можно будет зайти только по вашей ссылке.';
 $('newRoom').onclick = () => { $('crErr').textContent = ''; openSheet($('creator')); };
 async function createRoom(roomName, access) {
   const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ dev, name: roomName, access }) }).catch(() => null);
@@ -834,19 +842,28 @@ $('open').onclick = async () => {
   if (!url) return;
   if (!canControl()) return suggest(url);
   $('open').disabled = true; $('asSite').hidden = true; info('Ищу видео на странице…');
-  const r = await post('load', { url }).catch(() => null);
+  const r = await putVideo(url);
   $('open').disabled = false;
   if (!r || !r.ok) {
     info(r ? await r.text() : 'Нет связи с сервером');
     // the server could not take the video out of the page: watch it on the page itself, in sync
-    if (r && r.status === 422 && canSite()) { $('asSite').hidden = false; $('asSite').onclick = () => openAsSite(url); }
+    if (r && r.status === 422 && canSite()) offerSite(url);
     return;
   }
   joined = true; $('url').value = '';
 };
+// Open rooms take only a few services; the owner can keep strangers out and watch anything else.
+async function putVideo(url, site) {
+  const go = () => post('load', { url, site: !!site }).catch(() => null), r = await go();
+  if (!r || r.status !== 409 || !me.owner) return r;
+  if (!confirm('В открытой комнате можно смотреть только YouTube, Rutube и VK Видео. Сделать вход только по ссылке и включить это видео?')) return r;
+  await settings({ access: 'link' });
+  return go();
+}
+function offerSite(url) { $('asSite').hidden = false; $('asSite').onclick = () => openAsSite(url); }
 async function openAsSite(url) {
   $('asSite').hidden = true;
-  const r = await post('load', { url, site: true }).catch(() => null);
+  const r = await putVideo(url, true);
   if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
   joined = true; $('url').value = '';
 }
