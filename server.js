@@ -163,6 +163,15 @@ function youtubeId(link) {
   return /^[\w-]{11}$/.test(id || '') ? id : null;
 }
 
+// --- Google Drive: a file's id, whatever the shape of the link ---
+function driveId(link) {
+  let u;
+  try { u = new URL(link); } catch { return null; }
+  if (u.hostname !== 'drive.google.com') return null;
+  const id = (u.pathname.match(/^\/file\/(?:u\/\d+\/)?d\/([^/]+)/) || [])[1] || (/^\/(open|uc)$/.test(u.pathname) ? u.searchParams.get('id') : null);
+  return /^[\w-]{15,100}$/.test(id || '') ? id : null;
+}
+
 async function youtube(id) {
   // oEmbed gives the title and says whether the owner allows embedding.
   const r = await fetch(`https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=${id}`,
@@ -194,7 +203,7 @@ function saveData(name, text) {
     fs.renameSync(file + '.tmp', file);
   } catch (e) { console.error(`cannot save ${name}`, e); }
 }
-const db = { users: {}, banned: {}, sites: [], reports: [], stats: {}, contact: '', ...loadData('db.json') };
+const db = { users: {}, banned: {}, sites: [], reports: [], stats: {}, contact: '', videos: [], ...loadData('db.json') };
 const save = () => saveData('db.json', JSON.stringify(db));
 const isBanned = (dev) => !!db.banned[pidOf(dev)];
 const BANNED = 'Вас заблокировал администратор';
@@ -206,6 +215,14 @@ const userOf = (pid, name) => {
 };
 const areFriends = (a, b) => !!db.users[a] && db.users[a].friends.includes(b);
 const siteBlocked = (url) => hostIn(url, db.sites);
+// One video whatever its link looks like, so a block is not dodged by copying the link another way.
+// shortcut: the same film uploaded again is a new video; only comparing the content would catch that.
+function videoKey(url) {
+  const yt = youtubeId(url), drive = driveId(url);
+  if (yt || drive) return yt ? 'youtube:' + yt : 'drive:' + drive;
+  try { const u = new URL(url); return u.hostname.replace(/^(www|m)\./, '') + u.pathname.replace(/\/+$/, '') + u.search; } catch { return null; }
+}
+const videoBlocked = (url) => { const k = videoKey(url); return !!k && db.videos.some((v) => v.key === k); };
 function count(what) { // totals per day only: no names, rooms or titles
   const day = new Date().toISOString().slice(0, 10), d = db.stats[day] || (db.stats[day] = {});
   d[what] = (d[what] || 0) + 1;
@@ -396,11 +413,19 @@ function events(req, res, id, q) {
 }
 
 // Puts a video into the room: a YouTube id, a "site" page (sync only) or whatever yt-dlp finds.
-async function loadInto(r, url, site) {
+// A Drive file opens in Google's own player on every phone, like any site; "relay" asks for the old way,
+// through this server: browsers have no built-in site player, and the owner may switch if Google's one fails.
+async function loadInto(r, url, site, relay) {
   let video;
+  const drive = driveId(url);
+  if (videoBlocked(url)) throw fail(403, 'Это видео заблокировано администратором');
   if (siteBlocked(url)) throw fail(403, 'Этот сайт заблокирован администратором');
   if (r.access === 'open' && (site || !hostIn(url, OPEN_HOSTS))) throw fail(409, OPEN_ONLY);
-  if (site) { // "any site" mode: everyone opens the page in the app; the server only keeps the room in sync
+  if (drive && !relay) {
+    const key = new URL(url).searchParams.get('resourcekey'); // older files do not open without it
+    const page = `https://drive.google.com/file/d/${drive}/preview${key ? '?resourcekey=' + encodeURIComponent(key) : ''}`;
+    video = { site: page, page, title: 'Видео с Google Диска', kind: 'drive' };
+  } else if (site && !drive) { // "any site" mode: everyone opens the page in the app; the server only keeps the room in sync
     let host;
     try { host = new URL(url).hostname; } catch {}
     if (!host || !/^https?:/i.test(url) || url.length > 2000) throw fail(400, 'Нужна ссылка на страницу, начиная с https://');
@@ -424,7 +449,7 @@ async function playNext(r) {
   broadcast(r, 'queue', queueView(r));
   r.busy = true;
   try {
-    await loadInto(r, top.url, top.site);
+    await loadInto(r, top.url, top.site, top.relay);
     r.playing = true; r.at = Date.now(); // the queue keeps going without anyone pressing play
     broadcast(r, 'state', state(r));
     say(r, `Включаем «${top.title}» (предложил ${top.by})`);
@@ -494,7 +519,13 @@ function admin(req, body, res) {
     if (!host || !host.includes('.')) return send(res, 400, 'Нужен адрес сайта, например example.com');
     if (!db.sites.includes(host)) db.sites.push(host);
     for (const [id, r] of [...rooms]) if (r.video && siteBlocked(r.video.page)) closeRoom(id, 'Комнату закрыл администратор: этот сайт заблокирован.');
-  } else if (body.do === 'unblock') db.sites = db.sites.filter((x) => x !== body.host);
+  } else if (body.do === 'blockVideo') {
+    const key = videoKey(body.url);
+    if (!key) return send(res, 400, 'Это не ссылка на видео');
+    if (!db.videos.some((v) => v.key === key)) db.videos.unshift({ key, title: clean(body.title, 120) || key, at: Date.now() });
+    for (const [id, r] of [...rooms]) if (r.video && videoBlocked(r.video.page)) closeRoom(id, 'Комнату закрыл администратор: это видео заблокировано.');
+  } else if (body.do === 'unblockVideo') db.videos = db.videos.filter((v) => v.key !== body.key);
+  else if (body.do === 'unblock') db.sites = db.sites.filter((x) => x !== body.host);
   else if (body.do === 'done') { // looked into: the room, if still there, is listed again
     const rep = db.reports.find((x) => x.id === body.id), r = rep && !rep.about && rooms.get(rep.room);
     if (r) { r.hidden = false; r.reports.clear(); }
@@ -507,7 +538,7 @@ function admin(req, body, res) {
   if (body.do) save();
   const shown = [...rooms].filter(([, r]) => r.access === 'open' || r.reports.size); // private rooms stay private unless someone complains
   json(res, {
-    total: rooms.size, reports: db.reports, sites: db.sites, contact: db.contact, stats: db.stats,
+    total: rooms.size, reports: db.reports, sites: db.sites, videos: db.videos, contact: db.contact, stats: db.stats,
     banned: Object.entries(db.banned).map(([id, b]) => ({ id, ...b })).sort((a, b) => b.at - a.at),
     rooms: shown.map(([id, r]) => ({ room: id, name: r.name, access: r.access, hidden: !!r.hidden, reports: r.reports.size, title: r.video && r.video.title, page: r.video && r.video.page, people: peopleFor(r) })),
   });
@@ -549,7 +580,7 @@ async function api(action, body, ip, res) {
 
   if (action === 'load') {
     if (!control) return send(res, 403, 'Управляет только хозяин. Предложите видео в очередь.');
-    try { await loadInto(r, String(body.url || '').trim(), !!body.site); } catch (e) { return send(res, e.code || 500, e.message); }
+    try { await loadInto(r, String(body.url || '').trim(), !!body.site, !!body.relay); } catch (e) { return send(res, e.code || 500, e.message); }
     return send(res, 204);
   }
   if (action === 'state') {
@@ -641,7 +672,7 @@ async function api(action, body, ip, res) {
     if (r.access === 'open' && (body.site || !hostIn(url, OPEN_HOSTS))) return send(res, 409, OPEN_ONLY);
     const yt = youtubeId(url);
     const title = yt ? (await youtube(yt).catch(() => ({ title: 'YouTube' }))).title : host;
-    r.queue.push({ id: ++r.qid, url, site: !!body.site, title: clean(title, 120), by: name, dev, votes: new Set([dev]) });
+    r.queue.push({ id: ++r.qid, url, site: !!body.site, relay: !!body.relay, title: clean(title, 120), by: name, dev, votes: new Set([dev]) });
     broadcast(r, 'queue', queueView(r));
     return send(res, 204);
   } else if (action === 'vote' || action === 'drop') {
@@ -719,4 +750,4 @@ if (require.main === module) {
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveRooms(); process.exit(0); }); // docker stop
   server.listen(PORT, () => console.log(`watch-together on :${PORT}`));
 }
-module.exports = { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor, kindOf };
+module.exports = { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor, kindOf, driveId };

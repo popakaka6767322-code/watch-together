@@ -30,6 +30,7 @@
   <h2>Заблокированные сайты</h2>
   <form id="blockForm" class="row"><input id="host" placeholder="example.com" aria-label="Адрес сайта" autocapitalize="none"><button>Заблокировать</button></form>
   <div id="sites"></div>
+  <h2>Заблокированные видео</h2><div id="videos"></div>
   <h2>Заблокированные люди</h2><div id="banned"></div>
   <h2>Почта для жалоб</h2>
   <form id="mailForm" class="row"><input id="mail" type="email" placeholder="Отдельная почта, её увидят все" aria-label="Почта для жалоб"><button>Сохранить</button></form>
@@ -60,6 +61,7 @@ const ask = (text, body) => () => { if (confirm(text)) call(body); };
 function video(x) {
   const p = el('p', x.title ? '▶ ' : 'Ничего не смотрят');
   if (x.page) p.append(Object.assign(el('a', x.title), { href: x.page, target: '_blank', rel: 'noopener noreferrer' }));
+  if (x.page) p.append(' ', btn('Заблокировать видео', false, ask(`Заблокировать видео «${x.title}»? Его больше никто не включит, а комнаты с ним закроются.`, { do: 'blockVideo', url: x.page, title: x.title })));
   return p;
 }
 const people = (list, bans) => list.map((p) => row(p.name + (p.owner ? ' 👑' : ''), bans.has(p.id) ? el('small', 'заблокирован') : btn('Заблокировать', false,
@@ -95,6 +97,7 @@ function render(d) {
   $('stats').replaceChildren(el('p', 'Сегодня — ' + total([d.stats[today] || {}])), el('p', '7 дней — ' + total(Object.keys(d.stats).filter((x) => x >= from).map((x) => d.stats[x]))),
     el('small', 'Только общие числа: кто и что смотрел, не записывается.'));
   fill('sites', d.sites.map((h) => row(h, btn('Разблокировать', false, () => call({ do: 'unblock', host: h })))), 'Нет');
+  fill('videos', d.videos.map((v) => row(`${v.title} · ${when(v.at)}`, btn('Разблокировать', false, () => call({ do: 'unblockVideo', key: v.key })))), 'Нет');
   fill('banned', d.banned.map((b) => row(`${b.name} · ${when(b.at)}`, btn('Разблокировать', false, () => call({ do: 'unban', id: b.id })))), 'Нет');
 }
 $('login').onsubmit = (e) => { e.preventDefault(); localStorage.admin = $('key').value.trim(); $('key').value = ''; call({}); };

@@ -247,7 +247,7 @@
       <div id="gate"><p id="gateMsg"></p><button id="gateBack">К списку комнат</button></div>
     </section>
     <div id="info" role="status"></div>
-    <button id="asSite" class="ghost" hidden>Смотреть прямо на сайте: каждый в своём плеере</button>
+    <button id="asSite" class="ghost" hidden></button>
     <div id="reacts" aria-label="Реакции"></div>
   </div>
   <aside>
@@ -408,6 +408,10 @@ function load(v) {
     $('siteOpen').textContent = canSite() ? 'Открыть сайт' : 'Открыть сайт в новой вкладке';
     $('siteHint').textContent = canSite() ? 'Каждый смотрит в своём плеере, пауза и перемотка общие'
       : 'Синхронизация на сайтах работает в приложении «Вместе» для Android';
+    if (v.kind === 'drive') { // trial: Drive's own player on each phone; the old way stays one tap away
+      if (canSite()) $('siteHint').textContent = 'Каждый один раз нажимает ▶ в плеере Google, дальше пауза и перемотка общие';
+      if (canControl()) offerInstead('Диск не играет? Показать через сервер', v.page, { relay: true });
+    }
     if (canSite()) { joined = true; Android.openSite(v.site); }
   } else setSrc(v.direct, v.hls);
   info(v.title);
@@ -583,7 +587,7 @@ function renderQueue() {
   }));
 }
 async function suggest(url, site) {
-  const r = await post('suggest', { url, site: !!site }).catch(() => null);
+  const r = await post('suggest', { url, site: !!site, relay: !canSite() }).catch(() => null);
   if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
   $('url').value = ''; info('Добавлено в очередь, голосуйте 👍');
 }
@@ -853,17 +857,20 @@ $('open').onclick = async () => {
   joined = true; $('url').value = '';
 };
 // Open rooms take only a few services; the owner can keep strangers out and watch anything else.
-async function putVideo(url, site) {
-  const go = () => post('load', { url, site: !!site }).catch(() => null), r = await go();
+async function putVideo(url, how) {
+  const go = () => post('load', { url, relay: !canSite(), ...how }).catch(() => null), r = await go();
   if (!r || r.status !== 409 || !me.owner) return r;
   if (!confirm('В открытой комнате можно смотреть только YouTube, Rutube и VK Видео. Сделать вход только по ссылке и включить это видео?')) return r;
   await settings({ access: 'link' });
   return go();
 }
-function offerSite(url) { $('asSite').hidden = false; $('asSite').onclick = () => openAsSite(url); }
-async function openAsSite(url) {
-  $('asSite').hidden = true;
-  const r = await putVideo(url, true);
+// A button under the video: the same film another way.
+function offerInstead(text, url, how) { $('asSite').hidden = false; $('asSite').textContent = text; $('asSite').onclick = () => openAs(url, how); }
+const offerSite = (url) => offerInstead('Смотреть прямо на сайте: каждый в своём плеере', url, { site: true });
+const openAsSite = (url) => openAs(url, { site: true });
+async function openAs(url, how) {
+  $('asSite').hidden = true; info('Открываю видео…');
+  const r = await putVideo(url, how);
   if (!r || !r.ok) return info(r ? await r.text() : 'Нет связи с сервером');
   joined = true; $('url').value = '';
 }

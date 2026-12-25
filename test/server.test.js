@@ -6,7 +6,7 @@ process.env.ADMIN_KEY = 'secret-key';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wt-'));
 const test = require('node:test');
 const assert = require('node:assert');
-const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor, kindOf } = require('../server');
+const { server, rewritePlaylist, proxied, unsign, isPrivate, youtubeId, censor, kindOf, driveId } = require('../server');
 
 test('YouTube links of every shape give the video id', () => {
   for (const u of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1s', 'https://youtu.be/dQw4w9WgXcQ?si=x', 'https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ',
@@ -386,4 +386,26 @@ test('open rooms: app only, trusted services only, no voice; reports, contact an
   assert.strictEqual((await call('rooms', { dev: devs.B })).status, 403);
   await admin({ do: 'unban', id: B });
   for (const v of [w, w2, a, e, f]) v.close();
+});
+
+test('Drive plays in its own player on each phone; one video can be blocked under any link', async (t) => {
+  const id = '1RAGWRgzn85TXCaCk4gxnwF6TGUaZatzE';
+  for (const u of [`/file/d/${id}/view?usp=sharing`, `/file/u/1/d/${id}/edit`, `/open?id=${id}`, `/uc?id=${id}&export=download`]) assert.strictEqual(driveId('https://drive.google.com' + u), id, u);
+  for (const u of [`https://drive.google.com.evil.example/file/d/${id}/view`, `https://drive.google.com/drive/folders/${id}`, `https://drive.google.com/file/d/${encodeURIComponent('"><script>aaaaaaaaaaaaa')}/view`, 'x']) assert.strictEqual(driveId(u), null, u);
+
+  const { base, devs, make, join } = await start(t);
+  const admin = async (body) => (await fetch(`${base}/api/admin`, { method: 'POST', headers: { 'x-admin-key': 'secret-key' }, body: JSON.stringify(body) })).json();
+  const room = await make(devs.D, { access: 'link' }), a = await join(room, 'D');
+  assert.strictEqual((await a.post('load', { url: `https://drive.google.com/file/d/${id}/view?resourcekey=0-ab%26c` })).status, 204);
+  await a.until(new RegExp(`"site":"https://drive\\.google\\.com/file/d/${id}/preview\\?resourcekey=0-ab%26c"[^\n]*"kind":"drive"`));
+  assert.strictEqual((await a.post('settings', { access: 'open' })).status, 409); // still not for strangers
+
+  const d = await admin({ do: 'blockVideo', url: `https://drive.google.com/open?id=${id}`, title: 'плохое' });
+  await a.until(/event: closed\ndata: [^\n]*видео заблокировано/);
+  const next = await make(devs.D, { access: 'link' }), a2 = await join(next, 'D');
+  for (const how of [{}, { site: true }, { relay: true }]) assert.strictEqual((await a2.post('load', { url: `https://drive.google.com/uc?id=${id}`, ...how })).status, 403);
+  assert.strictEqual((await a2.post('load', { url: `https://drive.google.com/file/d/${id}x/view` })).status, 204); // only that one
+  await admin({ do: 'unblockVideo', key: d.videos[0].key });
+  assert.strictEqual((await a2.post('load', { url: `https://drive.google.com/uc?id=${id}` })).status, 204);
+  a2.close();
 });
